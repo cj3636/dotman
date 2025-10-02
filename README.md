@@ -7,17 +7,22 @@ Bare-bones Go API + CLI utility for managing and synchronizing host/user dotfile
 - Configurable managed users (default: `root`, `cjserver`).
 - Simple HTTP JSON API (intended for LAN use or protected behind a reverse proxy).
 - Optional token header / query (`X-Token:` or `?token=`) for lightweight access control.
+- Status endpoint `/api/status` gives health, uptime, counts, memory & config snapshot.
 - CRUD style endpoints:
   - List hosts/users/files
-  - Upload single or multiple files
+  - Upload single or multiple files (newline normalization & size limits enforced)
   - Download individual files
   - Compare local vs server snapshot (by SHA256)
-  - Delete paths, purge host, purge everything (with confirmation gates)
+  - Delete paths, purge host, purge everything (with confirmation gates & dry-run)
   - Backup (tar.gz) + automatic pruning, always keep at least one
   - Restore from selected backup (pre-restore backup taken automatically)
 - Periodic automatic backups (interval configurable).
+- Safety limits: per-file size (`max_file_size_bytes`), per-request aggregate size (`max_request_size_bytes`).
+- Newline normalization (CRLF / CR -> LF) for all text files (disable via `DOTMAN_DISABLE_NEWLINE_NORMALIZE=true`).
 - CLI wrappers for all API actions plus smart `publish` (upload only missing/modified) and `install` (download only missing/modified).
+- Dry-run mode for `upload`, `publish`, `install`, and `delete`.
 - Local-only backup/restore commands for arbitrary directories.
+- Self-contained `launch.sh` script for Ubuntu deployment.
 
 ## Quick Start
 
@@ -34,21 +39,30 @@ go build ./cmd/dotman
   "host_users": ["root", "cjserver"],
   "include_patterns": [".zshrc", ".nanorc", ".zprofile", ".zlogin", ".zlogout", ".oh-my-zsh"],
   "token": "changeme-token-or-empty",
-  "backup_interval": 21600000000000,  // 6h in ns (JSON duration as Go `time.Duration` serialized)
-  "max_backups": 5
+  "backup_interval": 21600000000000,
+  "max_backups": 5,
+  "max_file_size_bytes": 2097152,
+  "max_request_size_bytes": 10485760,
+  "disable_newline_normalize": false
 }
 ```
-If you omit the file, defaults are used. You can also set environment variable `DOTMAN_TOKEN`.
+If you omit the file, defaults are used. You can also set environment variables (see `docs/server.env.example`).
 
-### Run Server
+### Run Server (config file)
 ```
 ./dotman serve -config dotman.json
 ```
-Without a token you'll see a warning. Provide `-port` or `-data` to override.
+### Run Server (environment only, via script)
+```
+chmod +x launch.sh
+./launch.sh
+```
 
-### Health
+### Status / Health
 ```
 curl http://localhost:8787/health
+curl http://localhost:8787/api/status | jq
+./dotman status
 ```
 
 ### List Hosts / Users / Files
@@ -62,15 +76,21 @@ curl http://localhost:8787/health
 ```
 ./dotman upload -host myhost -user root -dir ./my-local-dotfiles
 ```
+Dry run:
+```
+./dotman upload -host myhost -user root -dir ./my-local-dotfiles -dry-run
+```
 
 ### Smart Publish (only missing / modified)
 ```
 ./dotman publish -host myhost -user root -dir ./my-local-dotfiles
+./dotman publish -host myhost -user root -dir ./my-local-dotfiles -dry-run
 ```
 
 ### Smart Install (only missing / modified downloaded)
 ```
 ./dotman install -host myhost -user root -dir ./my-local-dotfiles
+./dotman install -host myhost -user root -dir ./my-local-dotfiles -dry-run
 ```
 
 ### Compare Only
@@ -91,6 +111,7 @@ curl -H "X-Token: <token>" http://localhost:8787/api/hosts/myhost?backups=1
 ### Delete / Purge
 ```
 ./dotman delete -host myhost -rel root/.zshrc
+./dotman delete -host myhost -rel root/.zshrc -dry-run
 ./dotman delete -host myhost --purge    # removes host after confirmation flag
 ./dotman purge-all -confirm             # nukes everything (requires confirm)
 ```
@@ -104,6 +125,7 @@ curl -H "X-Token: <token>" http://localhost:8787/api/hosts/myhost?backups=1
 ## API Overview (Selected)
 | Endpoint | Method | Description | Notes |
 |----------|--------|-------------|-------|
+| /api/status | GET | Status summary (uptime, counts, limits) | Useful for monitoring |
 | /api/hosts | GET | List hosts | |
 | /api/hosts/{host}?backup=1 | POST | Create backup | Returns backup name |
 | /api/hosts/{host}?backups=1 | GET | List backups | |
@@ -111,11 +133,19 @@ curl -H "X-Token: <token>" http://localhost:8787/api/hosts/myhost?backups=1
 | /api/purge?confirm=YES_ERASE_ALL | DELETE | Purge all data | High-risk, gated |
 | /api/hosts/{host}/users | GET | List users | |
 | /api/hosts/{host}/users/{user} | GET | List user files | |
-| /api/hosts/{host}/users/{user}/files?upload=1 | POST | Upload files | Body: {"files":[{path,content(base64 skipped here)}]} |
+| /api/hosts/{host}/users/{user}/files?upload=1 | POST | Upload files | Body: {"files":[{path,content}]} (raw bytes) |
 | /api/hosts/{host}/users/{user}/files?compare=1 | POST | Compare | Body: {"files":[{path,sha256}]} |
 | /api/hosts/{host}/users/{user}/files/{path...} | GET | Download one file | Binary payload |
 
 Auth: supply `X-Token: <token>` header or `?token=<token>` if a token is configured.
+
+## Newline Normalization
+All uploaded text files have Windows (CRLF) or legacy (CR) endings converted to LF before storage (unless disabled). Binary detection uses a simple NUL-byte heuristic to avoid corrupting binary content.
+
+## Safety Limits
+- Per-file size (`max_file_size_bytes` / `DOTMAN_MAX_FILE_MB`).
+- Aggregate upload request size (`max_request_size_bytes` / `DOTMAN_MAX_REQUEST_MB`).
+- Dry-run query param (`dry_run=1`) or CLI `-dry-run` flag avoids mutations.
 
 ## Data Layout
 ```
@@ -137,6 +167,9 @@ Auth: supply `X-Token: <token>` header or `?token=<token>` if a token is configu
 - Always at least one kept.
 - Automatic periodic backups via ticker (server-side) + manual trigger.
 - Pre-restore backup taken automatically (best effort).
+
+## Environment Variables (Server)
+See `docs/server.env.example` for the full list (port, users, include patterns, token, backup interval, size limits, newline normalization toggle).
 
 ## Security Notes
 - Token is a simple shared secret; for WAN exposure proxy behind Nginx/Caddy and add TLS + IP restrictions.

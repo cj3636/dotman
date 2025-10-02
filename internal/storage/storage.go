@@ -366,3 +366,41 @@ func (s *Store) RestoreHost(host, backupFile string, maxKeep int) error {
 	}
 	return nil
 }
+
+// NormalizeNewlines converts CRLF and CR to LF for text content.
+// It skips transformation if binary (heuristic: presence of NUL byte).
+func NormalizeNewlines(b []byte) []byte {
+	for _, c := range b {
+		if c == 0 {
+			return b
+		}
+	}
+	// fast path: if no '\r' just return
+	if !bytesContains(b, '\r') {
+		return b
+	}
+	// replace CRLF then lone CR
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		if b[i] == '\r' {
+			if i+1 < len(b) && b[i+1] == '\n' { // CRLF -> LF
+				out = append(out, '\n')
+				i++
+				continue
+			}
+			out = append(out, '\n')
+			continue
+		}
+		out = append(out, b[i])
+	}
+	return out
+}
+
+func bytesContains(b []byte, c byte) bool {
+	for _, x := range b {
+		if x == c {
+			return true
+		}
+	}
+	return false
+}

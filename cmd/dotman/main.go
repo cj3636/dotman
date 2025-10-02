@@ -31,6 +31,8 @@ func main() {
 	switch cmd {
 	case "serve":
 		serveCmd(os.Args[2:])
+	case "status":
+		statusCmd(os.Args[2:])
 	case "list":
 		listCmd(os.Args[2:])
 	case "compare":
@@ -64,15 +66,16 @@ func usage() {
 	console.Print("dotman minimal utility")
 	fmt.Println(`Commands:
   serve -start server
+  status                          (server status / health / summary)
   list -host <h> [-user <u>]
   compare -host <h> -user <u> -dir <localDir>
-  upload -host <h> -user <u> -dir <localDir>
+  upload -host <h> -user <u> -dir <localDir> [-dry-run]
   download -host <h> -user <u> -dir <localDir>
-  publish -host <h> -user <u> -dir <localDir>   (upload only missing/modified)
-  install -host <h> -user <u> -dir <localDir>   (download only missing/modified)
+  publish -host <h> -user <u> -dir <localDir> [-dry-run]
+  install -host <h> -user <u> -dir <localDir> [-dry-run]
   backup -host <h>
   restore -host <h> -name <backup>
-  delete -host <h> [-rel path] [--purge]
+  delete -host <h> [-rel path] [--purge] [-dry-run]
   purge-all (requires confirmation flag)
   local-backup -dir <d> [-out backups] [-name custom] [--no-compress]
   local-restore -file <backup.tar[.gz]> -dir <targetDir>`)
@@ -108,6 +111,16 @@ func serveCmd(args []string) {
 	if err := api.Start(); err != nil {
 		console.PrintFail(err.Error())
 	}
+}
+
+// ------------------- Status -------------------------------------------------
+func statusCmd(args []string) {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	base := fs.String("base", "http://localhost:8787", "server base URL")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	res := getJSON(fmt.Sprintf("%s/api/status", *base), *token)
+	pretty(res)
 }
 
 // ------------------- List ---------------------------------------------------
@@ -174,6 +187,7 @@ func uploadCmd(args []string) {
 	dir := fs.String("dir", "", "local directory")
 	base := fs.String("base", "http://localhost:8787", "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	dry := fs.Bool("dry-run", false, "dry run")
 	fs.Parse(args)
 	if *host == "" || *user == "" || *dir == "" {
 		console.PrintFail("missing flags")
@@ -184,6 +198,9 @@ func uploadCmd(args []string) {
 	var buf strings.Builder
 	json.NewEncoder(&buf).Encode(payload)
 	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", *base, *host, *user)
+	if *dry {
+		url += "&dry_run=1"
+	}
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
 	if *token != "" {
 		req.Header.Set("X-Token", *token)
@@ -208,6 +225,7 @@ func publishCmd(args []string) {
 	dir := fs.String("dir", "", "local directory")
 	base := fs.String("base", "http://localhost:8787", "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	dry := fs.Bool("dry-run", false, "dry run")
 	fs.Parse(args)
 	if *host == "" || *user == "" || *dir == "" {
 		console.PrintFail("missing flags")
@@ -241,6 +259,9 @@ func publishCmd(args []string) {
 	var buf strings.Builder
 	json.NewEncoder(&buf).Encode(payload)
 	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", *base, *host, *user)
+	if *dry {
+		url += "&dry_run=1"
+	}
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
 	if *token != "" {
 		req.Header.Set("X-Token", *token)
@@ -265,6 +286,7 @@ func installCmd(args []string) {
 	dir := fs.String("dir", "", "local directory")
 	base := fs.String("base", "http://localhost:8787", "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	dry := fs.Bool("dry-run", false, "dry run (show plan only)")
 	fs.Parse(args)
 	if *host == "" || *user == "" || *dir == "" {
 		console.PrintFail("missing flags")
@@ -278,6 +300,7 @@ func installCmd(args []string) {
 	meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", *base, *host, *user), *token)
 	m := meta.(map[string]any)
 	arr, _ := m["files"].([]any)
+	var toDownload []map[string]string
 	for _, it := range arr {
 		fo := it.(map[string]any)
 		path := fo["path"].(string)
@@ -285,6 +308,14 @@ func installCmd(args []string) {
 		if lsha, ok := localMap[path]; ok && lsha == sha {
 			continue
 		}
+		toDownload = append(toDownload, map[string]string{"path": path, "sha256": sha})
+	}
+	if *dry {
+		pretty(map[string]any{"dry_run": true, "will_download": toDownload, "count": len(toDownload)})
+		return
+	}
+	for _, item := range toDownload {
+		path := item["path"]
 		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files/%s", *base, *host, *user, path)
 		req, _ := http.NewRequest(http.MethodGet, url, nil)
 		if *token != "" {
@@ -398,6 +429,7 @@ func deleteCmd(args []string) {
 	purge := fs.Bool("purge", false, "purge entire host")
 	base := fs.String("base", "http://localhost:8787", "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	dry := fs.Bool("dry-run", false, "dry run")
 	fs.Parse(args)
 	if *host == "" {
 		console.PrintFail("missing -host")
@@ -411,6 +443,13 @@ func deleteCmd(args []string) {
 	} else {
 		console.PrintFail("need -rel or --purge")
 		return
+	}
+	if *dry {
+		if strings.Contains(url, "?") {
+			url += "&dry_run=1"
+		} else {
+			url += "?dry_run=1"
+		}
 	}
 	req, _ := http.NewRequest(http.MethodDelete, url, nil)
 	if *token != "" {

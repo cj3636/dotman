@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -18,16 +19,17 @@ import (
 
 // API implements the HTTP server + background tasks.
 type API struct {
-	Cfg    config.Config
-	Store  *storage.Store
-	httpS  *http.Server
-	quitCh chan struct{}
-	wg     sync.WaitGroup
+	Cfg     config.Config
+	Store   *storage.Store
+	httpS   *http.Server
+	quitCh  chan struct{}
+	wg      sync.WaitGroup
+	started time.Time
 }
 
 func New(cfg config.Config) *API {
 	st := storage.New(cfg.DataDir)
-	return &API{Cfg: cfg, Store: st, quitCh: make(chan struct{})}
+	return &API{Cfg: cfg, Store: st, quitCh: make(chan struct{}), started: time.Now()}
 }
 
 func (a *API) authOK(r *http.Request) bool {
@@ -65,6 +67,7 @@ func (a *API) routes() http.Handler {
 	mux.HandleFunc("/api/hosts/", wrap(a.handleHostSub))
 	mux.HandleFunc("/api/purge", wrap(a.handlePurge))
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("/api/status", wrap(a.handleStatus))
 	return logging(mux)
 }
 
@@ -186,19 +189,32 @@ func (a *API) handleHostSub(w http.ResponseWriter, r *http.Request) {
 			// deeper user path
 			if parts[3] == "files" {
 				if len(parts) == 4 && r.Method == http.MethodPost && r.URL.Query().Get("upload") == "1" {
-					// upload JSON {files:[{path,content(base64)}]}
 					var body struct {
 						Files []storage.FileData `json:"files"`
 					}
-					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					lim := a.Cfg.MaxRequestSizeBytes + 1024
+					if lim <= 0 {
+						lim = 1024
+					}
+					dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, lim))
+					if err := dec.Decode(&body); err != nil {
 						writeJSON(w, 400, map[string]string{"error": err.Error()})
+						return
+					}
+					plan, err := a.validateAndNormalizeFiles(&body)
+					if err != nil {
+						writeJSON(w, 400, map[string]string{"error": err.Error()})
+						return
+					}
+					if r.URL.Query().Get("dry_run") == "1" {
+						writeJSON(w, 200, map[string]any{"dry_run": true, "plan": plan})
 						return
 					}
 					if err := a.Store.PutFiles(host, user, body.Files); err != nil {
 						writeJSON(w, 500, map[string]string{"error": err.Error()})
 						return
 					}
-					writeJSON(w, 200, map[string]string{"status": "uploaded"})
+					writeJSON(w, 200, map[string]any{"status": "uploaded", "changed_files": plan["files"]})
 					return
 				}
 				if len(parts) >= 5 && r.Method == http.MethodGet { // download file
@@ -295,6 +311,10 @@ func (a *API) handleHostSub(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 400, map[string]string{"error": "empty rel"})
 				return
 			}
+			if r.URL.Query().Get("dry_run") == "1" {
+				writeJSON(w, 200, map[string]any{"dry_run": true, "would_delete": rel})
+				return
+			}
 			if err := a.Store.DeletePath(host, filepath.FromSlash(rel)); err != nil {
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
@@ -304,6 +324,55 @@ func (a *API) handleHostSub(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 404, map[string]string{"error": "not found"})
+}
+
+// handleStatus returns health & storage overview.
+func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, map[string]string{"error": "method"})
+		return
+	}
+	hosts, _ := a.Store.ListHosts()
+	var totalFiles int
+	var totalBytes int64
+	var totalUsers int
+	seenUsers := map[string]struct{}{}
+	for _, h := range hosts {
+		users, _ := a.Store.ListUsers(h)
+		for _, u := range users {
+			seenUsers[u] = struct{}{}
+		}
+		for _, u := range users {
+			files, _ := a.Store.ListFiles(h, u)
+			for _, f := range files {
+				totalFiles++
+				totalBytes += f.Size
+			}
+		}
+	}
+	for range seenUsers {
+		totalUsers++
+	}
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	writeJSON(w, 200, map[string]any{
+		"ok":               true,
+		"time":             time.Now().UTC().Format(time.RFC3339),
+		"uptime_seconds":   int(time.Since(a.started).Seconds()),
+		"hosts":            len(hosts),
+		"users":            totalUsers,
+		"files":            totalFiles,
+		"disk_usage_bytes": totalBytes,
+		"config": map[string]any{
+			"port":                    a.Cfg.Port,
+			"max_file_size_bytes":     a.Cfg.MaxFileSizeBytes,
+			"max_request_size_bytes":  a.Cfg.MaxRequestSizeBytes,
+			"backup_interval_seconds": int(a.Cfg.BackupInterval.Seconds()),
+			"max_backups":             a.Cfg.MaxBackups,
+			"newline_normalize":       !a.Cfg.DisableNewlineNorm,
+		},
+		"memory_alloc_bytes": m.Alloc,
+	})
 }
 
 // Start launches the HTTP server and background backup scheduler.
@@ -349,4 +418,31 @@ func (a *API) Shutdown() {
 		_ = a.httpS.Close()
 	}
 	a.wg.Wait()
+}
+
+// validateAndNormalizeFiles enforces size limits & newline normalization.
+func (a *API) validateAndNormalizeFiles(body *struct {
+	Files []storage.FileData `json:"files"`
+}) (map[string]any, error) {
+	var total int64
+	for i, f := range body.Files {
+		if f.Path == "" {
+			return nil, fmt.Errorf("empty path at index %d", i)
+		}
+		if strings.Contains(f.Path, "..") {
+			return nil, fmt.Errorf("invalid path: %s", f.Path)
+		}
+		// If JSON transported raw bytes not base64, ensure length.
+		if a.Cfg.MaxFileSizeBytes > 0 && int64(len(f.Content)) > a.Cfg.MaxFileSizeBytes {
+			return nil, fmt.Errorf("file %s exceeds max file size", f.Path)
+		}
+		total += int64(len(f.Content))
+		if !a.Cfg.DisableNewlineNorm {
+			body.Files[i].Content = storage.NormalizeNewlines(f.Content)
+		}
+	}
+	if a.Cfg.MaxRequestSizeBytes > 0 && total > a.Cfg.MaxRequestSizeBytes {
+		return nil, fmt.Errorf("request size exceeds limit")
+	}
+	return map[string]any{"files": len(body.Files), "total_bytes": total}, nil
 }

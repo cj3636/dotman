@@ -1,11 +1,10 @@
-package qprint
+package console
 
 import (
 	"bufio"
 	"context"
 	"fmt"
 	"io"
-	"math/rand"
 	"os"
 	"regexp"
 	"sort"
@@ -16,6 +15,36 @@ import (
 	"github.com/fatih/color"
 	"golang.org/x/term"
 )
+
+// Cursor / screen control escape sequences (CSI based).
+const (
+	escHideCursor = "\x1b[?25l"
+	escShowCursor = "\x1b[?25h"
+	escClearAll   = "\x1b[2J"
+	escHome       = "\x1b[H"
+)
+
+// hideCursor hides the terminal cursor (idempotent for most terminals).
+func hideCursor(w io.Writer) { writeANSI(w, escHideCursor) }
+
+// showCursor shows the terminal cursor.
+func showCursor(w io.Writer) { writeANSI(w, escShowCursor) }
+
+// clearScreen clears entire screen and moves cursor to 1,1.
+func clearScreen(w io.Writer) {
+	writeANSI(w, escClearAll)
+	writeANSI(w, escHome)
+}
+
+// writeANSI writes raw escape sequences; intentionally not gated on TTY so
+// tests capturing buffers can assert on output. If desired later, a TTY check
+// can be added.
+func writeANSI(w io.Writer, seq string) {
+	if w == nil {
+		return
+	}
+	_, _ = io.WriteString(w, seq)
+}
 
 // --------------------------- Title API ---------------------------------------
 
@@ -1166,11 +1195,11 @@ var (
 	colHeader  = color.New(color.Bold, color.Underline)
 )
 
-func PrintOK(msg string)          { Status(OK, msg) }
-func PrintFail(msg string)        { Status(Fail, msg) }
-func PrintWarn(msg string)        { Status(Warn, msg) }
-func PrintInfo(msg string)        { Status(Info, msg) }
-func PrintError(msg string)       { Status(Error, msg) }
+func PrintOK(msg string)          { Status(OK, "%s", msg) }
+func PrintFail(msg string)        { Status(Fail, "%s", msg) }
+func PrintWarn(msg string)        { Status(Warn, "%s", msg) }
+func PrintInfo(msg string)        { Status(Info, "%s", msg) }
+func PrintError(msg string)       { Status(Error, "%s", msg) }
 func PrintDetail(msg string)      { PrintAdvanced(msg, AdvColor(colDetail), AdvIndent(2)) }
 func PrintHeader(msg string)      { PrintAdvanced(msg, AdvColor(colHeader)) }
 func PrintSubtle(msg string)      { PrintAdvanced(msg, AdvColor(colSubtle)) }

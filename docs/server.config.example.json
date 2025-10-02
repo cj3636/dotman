@@ -1,0 +1,12 @@
+{
+  "data_dir": "data",
+  "port": 8787,
+  "host_users": ["root", "cjserver"],
+  "include_patterns": [".zshrc", ".nanorc", ".zprofile", ".zlogin", ".zlogout", ".oh-my-zsh"],
+  "token": "CHANGE_ME_TOKEN",
+  "backup_interval": 21600000000000,
+  "max_backups": 5,
+  "max_file_size_bytes": 2097152,
+  "max_request_size_bytes": 10485760,
+  "disable_newline_normalize": false
+}

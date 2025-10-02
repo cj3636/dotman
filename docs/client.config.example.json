@@ -1,0 +1,6 @@
+{
+  "base_url": "http://localhost:8787",
+  "token": "CHANGE_ME_TOKEN",
+  "default_host": "myhost",
+  "default_user": "root"
+}
