@@ -1,0 +1,745 @@
+package main
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	console "DotMan" // alias root module (package console)
+	"DotMan/internal/config"
+	"DotMan/internal/server"
+	"DotMan/internal/storage"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		return
+	}
+	cmd := os.Args[1]
+	switch cmd {
+	case "serve":
+		serveCmd(os.Args[2:])
+	case "list":
+		listCmd(os.Args[2:])
+	case "compare":
+		compareCmd(os.Args[2:])
+	case "upload":
+		uploadCmd(os.Args[2:])
+	case "download":
+		downloadCmd(os.Args[2:])
+	case "publish":
+		publishCmd(os.Args[2:])
+	case "install":
+		installCmd(os.Args[2:])
+	case "backup":
+		backupCmd(os.Args[2:])
+	case "restore":
+		restoreCmd(os.Args[2:])
+	case "delete":
+		deleteCmd(os.Args[2:])
+	case "purge-all":
+		purgeAllCmd(os.Args[2:])
+	case "local-backup":
+		localBackupCmd(os.Args[2:])
+	case "local-restore":
+		localRestoreCmd(os.Args[2:])
+	default:
+		usage()
+	}
+}
+
+func usage() {
+	console.Print("dotman minimal utility")
+	fmt.Println(`Commands:
+  serve -start server
+  list -host <h> [-user <u>]
+  compare -host <h> -user <u> -dir <localDir>
+  upload -host <h> -user <u> -dir <localDir>
+  download -host <h> -user <u> -dir <localDir>
+  publish -host <h> -user <u> -dir <localDir>   (upload only missing/modified)
+  install -host <h> -user <u> -dir <localDir>   (download only missing/modified)
+  backup -host <h>
+  restore -host <h> -name <backup>
+  delete -host <h> [-rel path] [--purge]
+  purge-all (requires confirmation flag)
+  local-backup -dir <d> [-out backups] [-name custom] [--no-compress]
+  local-restore -file <backup.tar[.gz]> -dir <targetDir>`)
+}
+
+func loadConfig(path string) config.Config {
+	cfg, err := config.Load(path)
+	if err != nil {
+		console.PrintFail(fmt.Sprintf("config error: %v", err))
+		os.Exit(1)
+	}
+	return cfg
+}
+
+// ------------------- Serve --------------------------------------------------
+func serveCmd(args []string) {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	configPath := fs.String("config", "dotman.json", "config file path")
+	port := fs.Int("port", 0, "override port")
+	dataDir := fs.String("data", "", "data directory")
+	fs.Parse(args)
+	cfg := loadConfig(*configPath)
+	if *port != 0 {
+		cfg.Port = *port
+	}
+	if *dataDir != "" {
+		cfg.DataDir = *dataDir
+	}
+	if cfg.Token == "" {
+		console.PrintWarn("server starting without auth token")
+	}
+	api := server.New(cfg)
+	if err := api.Start(); err != nil {
+		console.PrintFail(err.Error())
+	}
+}
+
+// ------------------- List ---------------------------------------------------
+func listCmd(args []string) {
+	fs := flag.NewFlagSet("list", flag.ExitOnError)
+	host := fs.String("host", "", "hostname")
+	user := fs.String("user", "", "username")
+	base := fs.String("base", "http://localhost:8787", "server base URL")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if *host == "" { // list hosts
+		res := getJSON(*base+"/api/hosts", *token)
+		pretty(res)
+		return
+	}
+	if *user == "" { // list users
+		res := getJSON(fmt.Sprintf("%s/api/hosts/%s/users", *base, *host), *token)
+		pretty(res)
+		return
+	}
+	res := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", *base, *host, *user), *token)
+	pretty(res)
+}
+
+// ------------------- Compare ------------------------------------------------
+func compareCmd(args []string) {
+	fs := flag.NewFlagSet("compare", flag.ExitOnError)
+	host := fs.String("host", "", "hostname")
+	user := fs.String("user", "", "username")
+	dir := fs.String("dir", "", "local directory")
+	base := fs.String("base", "http://localhost:8787", "base url")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if *host == "" || *user == "" || *dir == "" {
+		console.PrintFail("missing flags")
+		return
+	}
+	clientFiles := collectLocal(*dir)
+	payload := map[string]any{"files": clientFiles}
+	var buf strings.Builder
+	json.NewEncoder(&buf).Encode(payload)
+	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?compare=1", *base, *host, *user)
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
+	if *token != "" {
+		req.Header.Set("X-Token", *token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	var out any
+	json.NewDecoder(resp.Body).Decode(&out)
+	pretty(out)
+}
+
+// ------------------- Upload -------------------------------------------------
+func uploadCmd(args []string) {
+	fs := flag.NewFlagSet("upload", flag.ExitOnError)
+	host := fs.String("host", "", "hostname")
+	user := fs.String("user", "", "username")
+	dir := fs.String("dir", "", "local directory")
+	base := fs.String("base", "http://localhost:8787", "base url")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if *host == "" || *user == "" || *dir == "" {
+		console.PrintFail("missing flags")
+		return
+	}
+	files := gatherUpload(*dir)
+	payload := map[string]any{"files": files}
+	var buf strings.Builder
+	json.NewEncoder(&buf).Encode(payload)
+	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", *base, *host, *user)
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
+	if *token != "" {
+		req.Header.Set("X-Token", *token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	var out any
+	json.NewDecoder(resp.Body).Decode(&out)
+	pretty(out)
+}
+
+// ------------------- Publish (smart upload) ---------------------------------
+func publishCmd(args []string) {
+	fs := flag.NewFlagSet("publish", flag.ExitOnError)
+	host := fs.String("host", "", "hostname")
+	user := fs.String("user", "", "username")
+	dir := fs.String("dir", "", "local directory")
+	base := fs.String("base", "http://localhost:8787", "base url")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if *host == "" || *user == "" || *dir == "" {
+		console.PrintFail("missing flags")
+		return
+	}
+	clientFiles := collectLocal(*dir)
+	// compare
+	cmp := doCompare(*base, *token, *host, *user, clientFiles)
+	obj, _ := cmp.(map[string]any)
+	missing := toStringSlice(obj["missing"])
+	modified := toStringSlice(obj["modified"])
+	need := map[string]struct{}{}
+	for _, p := range append(missing, modified...) {
+		need[p] = struct{}{}
+	}
+	var upload []storage.FileData
+	localMap := map[string]string{}
+	for _, fm := range clientFiles {
+		localMap[fm.Path] = fm.SHA256
+	}
+	for _, f := range gatherUpload(*dir) {
+		if _, ok := need[f.Path]; ok {
+			upload = append(upload, f)
+		}
+	}
+	if len(upload) == 0 {
+		console.PrintInfo("nothing to publish")
+		return
+	}
+	payload := map[string]any{"files": upload}
+	var buf strings.Builder
+	json.NewEncoder(&buf).Encode(payload)
+	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", *base, *host, *user)
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
+	if *token != "" {
+		req.Header.Set("X-Token", *token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	var out any
+	json.NewDecoder(resp.Body).Decode(&out)
+	pretty(out)
+}
+
+// ------------------- Install (smart download) -------------------------------
+func installCmd(args []string) {
+	fs := flag.NewFlagSet("install", flag.ExitOnError)
+	host := fs.String("host", "", "hostname")
+	user := fs.String("user", "", "username")
+	dir := fs.String("dir", "", "local directory")
+	base := fs.String("base", "http://localhost:8787", "base url")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if *host == "" || *user == "" || *dir == "" {
+		console.PrintFail("missing flags")
+		return
+	}
+	local := collectLocal(*dir)
+	localMap := map[string]string{}
+	for _, f := range local {
+		localMap[f.Path] = f.SHA256
+	}
+	meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", *base, *host, *user), *token)
+	m := meta.(map[string]any)
+	arr, _ := m["files"].([]any)
+	for _, it := range arr {
+		fo := it.(map[string]any)
+		path := fo["path"].(string)
+		sha := fo["sha256"].(string)
+		if lsha, ok := localMap[path]; ok && lsha == sha {
+			continue
+		}
+		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files/%s", *base, *host, *user, path)
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		if *token != "" {
+			req.Header.Set("X-Token", *token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			console.PrintWarn(err.Error())
+			continue
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		localPath := filepath.Join(*dir, path)
+		os.MkdirAll(filepath.Dir(localPath), 0o755)
+		os.WriteFile(localPath, b, 0o600)
+		console.PrintOK("installed " + path)
+	}
+}
+
+// ------------------- Download ----------------------------------------------
+func downloadCmd(args []string) {
+	fs := flag.NewFlagSet("download", flag.ExitOnError)
+	host := fs.String("host", "", "hostname")
+	user := fs.String("user", "", "username")
+	dir := fs.String("dir", "", "local dir to save")
+	base := fs.String("base", "http://localhost:8787", "base url")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if *host == "" || *user == "" || *dir == "" {
+		console.PrintFail("missing flags")
+		return
+	}
+	// list remote files then download sequentially
+	meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", *base, *host, *user), *token)
+	m := meta.(map[string]any)
+	arr, _ := m["files"].([]any)
+	for _, it := range arr {
+		obj := it.(map[string]any)
+		path := obj["path"].(string)
+		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files/%s", *base, *host, *user, path)
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		if *token != "" {
+			req.Header.Set("X-Token", *token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			console.PrintWarn(err.Error())
+			continue
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		localPath := filepath.Join(*dir, path)
+		os.MkdirAll(filepath.Dir(localPath), 0o755)
+		os.WriteFile(localPath, b, 0o600)
+		console.PrintOK("downloaded " + path)
+	}
+}
+
+// ------------------- Backup -------------------------------------------------
+func backupCmd(args []string) {
+	fs := flag.NewFlagSet("backup", flag.ExitOnError)
+	host := fs.String("host", "", "host")
+	base := fs.String("base", "http://localhost:8787", "base url")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if *host == "" {
+		console.PrintFail("missing -host")
+		return
+	}
+	res := postEmpty(fmt.Sprintf("%s/api/hosts/%s?backup=1", *base, *host), *token)
+	pretty(res)
+}
+
+// ------------------- Restore ------------------------------------------------
+func restoreCmd(args []string) {
+	fs := flag.NewFlagSet("restore", flag.ExitOnError)
+	host := fs.String("host", "", "host")
+	name := fs.String("name", "", "backup name")
+	base := fs.String("base", "http://localhost:8787", "base url")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if *host == "" || *name == "" {
+		console.PrintFail("missing flags")
+		return
+	}
+	payload := map[string]string{"name": *name}
+	var buf strings.Builder
+	json.NewEncoder(&buf).Encode(payload)
+	url := fmt.Sprintf("%s/api/hosts/%s/restore", *base, *host)
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
+	if *token != "" {
+		req.Header.Set("X-Token", *token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	var out any
+	json.NewDecoder(resp.Body).Decode(&out)
+	pretty(out)
+}
+
+// ------------------- Delete -------------------------------------------------
+func deleteCmd(args []string) {
+	fs := flag.NewFlagSet("delete", flag.ExitOnError)
+	host := fs.String("host", "", "host")
+	rel := fs.String("rel", "", "relative path (optional)")
+	purge := fs.Bool("purge", false, "purge entire host")
+	base := fs.String("base", "http://localhost:8787", "base url")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if *host == "" {
+		console.PrintFail("missing -host")
+		return
+	}
+	var url string
+	if *purge {
+		url = fmt.Sprintf("%s/api/hosts/%s?confirm=yes", *base, *host)
+	} else if *rel != "" {
+		url = fmt.Sprintf("%s/api/hosts/%s/delete/%s?confirm=yes", *base, *host, *rel)
+	} else {
+		console.PrintFail("need -rel or --purge")
+		return
+	}
+	req, _ := http.NewRequest(http.MethodDelete, url, nil)
+	if *token != "" {
+		req.Header.Set("X-Token", *token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	var out any
+	json.NewDecoder(resp.Body).Decode(&out)
+	pretty(out)
+}
+
+// ------------------- Purge All ----------------------------------------------
+func purgeAllCmd(args []string) {
+	fs := flag.NewFlagSet("purge-all", flag.ExitOnError)
+	confirm := fs.Bool("confirm", false, "confirm purge all data")
+	base := fs.String("base", "http://localhost:8787", "base url")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	if !*confirm {
+		console.PrintFail("must pass -confirm to proceed")
+		return
+	}
+	url := fmt.Sprintf("%s/api/purge?confirm=YES_ERASE_ALL", *base)
+	req, _ := http.NewRequest(http.MethodDelete, url, nil)
+	if *token != "" {
+		req.Header.Set("X-Token", *token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	var out any
+	json.NewDecoder(resp.Body).Decode(&out)
+	pretty(out)
+}
+
+// ------------------- Local Backup/Restore ----------------------------------
+func localBackupCmd(args []string) {
+	fs := flag.NewFlagSet("local-backup", flag.ExitOnError)
+	dir := fs.String("dir", "", "directory to backup")
+	outDir := fs.String("out", "dotman-local-backups", "output directory")
+	name := fs.String("name", "", "optional name")
+	noCompress := fs.Bool("no-compress", false, "disable gzip compression")
+	fs.Parse(args)
+	if *dir == "" {
+		console.PrintFail("-dir required")
+		return
+	}
+	if err := os.MkdirAll(*outDir, 0o755); err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	stamp := time.Now().Format("20060102-150405")
+	fname := *name
+	if fname == "" {
+		fname = stamp
+	}
+	if *noCompress {
+		fname += ".tar"
+	} else {
+		fname += ".tar.gz"
+	}
+	fpath := filepath.Join(*outDir, fname)
+	if err := makeTar(*dir, fpath, !*noCompress); err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	console.PrintOK("local backup created: " + fpath)
+}
+
+func localRestoreCmd(args []string) {
+	fs := flag.NewFlagSet("local-restore", flag.ExitOnError)
+	file := fs.String("file", "", "backup file (.tar or .tar.gz)")
+	target := fs.String("dir", "", "target directory")
+	backupExisting := fs.Bool("backup-existing", true, "backup existing dir before restore")
+	fs.Parse(args)
+	if *file == "" || *target == "" {
+		console.PrintFail("-file and -dir required")
+		return
+	}
+	if *backupExisting {
+		if _, err := os.Stat(*target); err == nil { // exists
+			_ = os.MkdirAll("dotman-local-pre", 0o755)
+			pre := filepath.Join("dotman-local-pre", filepath.Base(*target)+"-"+time.Now().Format("20060102-150405")+".tar.gz")
+			_ = makeTar(*target, pre, true)
+			console.PrintInfo("existing directory backed up to " + pre)
+		}
+	}
+	if err := extractTar(*file, *target); err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	console.PrintOK("local restore complete")
+}
+
+// ------------------- Helpers ------------------------------------------------
+func getJSON(url, token string) any {
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	if token != "" {
+		req.Header.Set("X-Token", token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		console.PrintFail(err.Error())
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	var out any
+	json.NewDecoder(resp.Body).Decode(&out)
+	return out
+}
+
+func postEmpty(url, token string) any {
+	req, _ := http.NewRequest(http.MethodPost, url, nil)
+	if token != "" {
+		req.Header.Set("X-Token", token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		console.PrintFail(err.Error())
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	var out any
+	json.NewDecoder(resp.Body).Decode(&out)
+	return out
+}
+
+func pretty(v any) {
+	b, _ := json.MarshalIndent(v, "", "  ")
+	fmt.Println(string(b))
+}
+
+// collectLocal builds FileMeta list for compare
+func collectLocal(dir string) []storage.FileMeta {
+	var out []storage.FileMeta
+	dir = filepath.Clean(dir)
+	filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, path)
+		sha, _ := fileHash(path)
+		out = append(out, storage.FileMeta{Path: filepath.ToSlash(rel), Size: info.Size(), SHA256: sha})
+		return nil
+	})
+	return out
+}
+
+func gatherUpload(dir string) []storage.FileData {
+	var out []storage.FileData
+	dir = filepath.Clean(dir)
+	filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, path)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		out = append(out, storage.FileData{Path: filepath.ToSlash(rel), Content: b})
+		return nil
+	})
+	return out
+}
+
+func fileHash(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func doCompare(base, token, host, user string, client []storage.FileMeta) any {
+	payload := map[string]any{"files": client}
+	var buf strings.Builder
+	json.NewEncoder(&buf).Encode(payload)
+	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?compare=1", base, host, user)
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
+	if token != "" {
+		req.Header.Set("X-Token", token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		console.PrintFail(err.Error())
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	var out any
+	json.NewDecoder(resp.Body).Decode(&out)
+	return out
+}
+
+func toStringSlice(v any) []string {
+	if v == nil {
+		return nil
+	}
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, e := range arr {
+		if s, ok := e.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// makeTar creates tar (optionally gz) of src dir
+func makeTar(src, dst string, compress bool) error {
+	src = filepath.Clean(src)
+	f, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	var w io.WriteCloser = f
+	var gw *gzip.Writer
+	if compress {
+		gw = gzip.NewWriter(f)
+		w = gw
+	}
+	defer func() {
+		if gw != nil {
+			_ = gw.Close()
+		}
+		_ = f.Close()
+	}()
+	tw := tar.NewWriter(w)
+	defer tw.Close()
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, path)
+		if rel == "." {
+			return nil
+		}
+		hdr, err := tar.FileInfoHeader(info, "")
+		if err != nil {
+			return err
+		}
+		hdr.Name = filepath.ToSlash(rel)
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			fp, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(tw, fp); err != nil {
+				fp.Close()
+				return err
+			}
+			fp.Close()
+		}
+		return nil
+	})
+}
+
+func extractTar(src, target string) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var r io.Reader = f
+	if strings.HasSuffix(src, ".gz") {
+		gr, err := gzip.NewReader(f)
+		if err != nil {
+			return err
+		}
+		defer gr.Close()
+		r = gr
+	}
+	tr := tar.NewReader(r)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		p := filepath.Join(target, hdr.Name)
+		if !strings.HasPrefix(filepath.Clean(p), filepath.Clean(target)) {
+			return fmt.Errorf("unsafe path: %s", hdr.Name)
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(p, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, hdr.FileInfo().Mode())
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(out, tr); err != nil {
+				out.Close()
+				return err
+			}
+			out.Close()
+		}
+	}
+	return nil
+}
+
+// simple local publish/install pseudo-commands could be added here
+// but minimal viable features implemented per request.
+
+// Additional future ideas: encryption at rest, streaming tar downloads, partial file diffs.
