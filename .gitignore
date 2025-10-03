@@ -1,4 +1,9 @@
+# Config Files
+.env
 config.json
+
+# Data Folder
+data/
 
 # Go build artifacts
 bin/
@@ -22,9 +27,3 @@ dotman-local-pre/
 
 # Logs
 *.log
-
-# Note: IDE files are intentionally NOT ignored as per project guidance.
-
-# Local notes (safe to ignore)
-notes.txt
-
