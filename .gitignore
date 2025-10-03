@@ -1,4 +1,30 @@
-dotman.json
-dotman.exe
-dotman
+config.json
+
+# Go build artifacts
+bin/
+*.exe
+*.dll
+*.test
+*.out
+
+# Coverage files
+coverage.out
+coverage.html
+
+# Local backup/output directories created by CLI
+.dotman/
+dotman-local-backups/
+dotman-local-pre/
+
+# Archives
+*.tar
+*.tar.gz
+
+# Logs
+*.log
+
+# Note: IDE files are intentionally NOT ignored as per project guidance.
+
+# Local notes (safe to ignore)
+notes.txt
 

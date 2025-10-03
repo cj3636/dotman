@@ -10,10 +10,11 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	console "DotMan" // alias root module as console
 	"DotMan/internal/config"
+	"DotMan/internal/console"
 	"DotMan/internal/storage"
 )
 
@@ -25,11 +26,26 @@ type API struct {
 	quitCh  chan struct{}
 	wg      sync.WaitGroup
 	started time.Time
+	ready   atomicBool
 }
+
+// atomicBool is a tiny atomic boolean wrapper.
+type atomicBool struct{ v atomic.Int32 }
+
+func (b *atomicBool) Store(x bool) {
+	if x {
+		b.v.Store(1)
+	} else {
+		b.v.Store(0)
+	}
+}
+func (b *atomicBool) Load() bool { return b.v.Load() == 1 }
 
 func New(cfg config.Config) *API {
 	st := storage.New(cfg.DataDir)
-	return &API{Cfg: cfg, Store: st, quitCh: make(chan struct{}), started: time.Now()}
+	a := &API{Cfg: cfg, Store: st, quitCh: make(chan struct{}), started: time.Now()}
+	a.ready.Store(true) // test/httptest mode readiness
+	return a
 }
 
 func (a *API) authOK(r *http.Request) bool {
@@ -67,6 +83,14 @@ func (a *API) routes() http.Handler {
 	mux.HandleFunc("/api/hosts/", wrap(a.handleHostSub))
 	mux.HandleFunc("/api/purge", wrap(a.handlePurge))
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		if !a.ready.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte("not-ready"))
+			return
+		}
+		w.Write([]byte("ready"))
+	})
 	mux.HandleFunc("/api/status", wrap(a.handleStatus))
 	return logging(mux)
 }
@@ -380,6 +404,8 @@ func (a *API) Start() error {
 	addr := fmt.Sprintf(":%d", a.Cfg.Port)
 	a.httpS = &http.Server{Addr: addr, Handler: a.routes()}
 	console.Status(console.Info, "listening on %s", addr)
+	// mark ready just before entering ListenAndServe loop (routes initialized)
+	a.ready.Store(true)
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()

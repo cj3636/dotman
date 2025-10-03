@@ -1,8 +1,25 @@
 {
   "data_dir": "data",
   "port": 8787,
-  "host_users": ["root", "cjserver"],
-  "include_patterns": [".zshrc", ".nanorc", ".zprofile", ".zlogin", ".zlogout", ".oh-my-zsh"],
+  "host_users": [
+    "root",
+    "cjserver"
+  ],
+  "include_patterns": [
+    ".bash_aliases",
+    ".bashrc",
+    ".dircolors",
+    ".gitconfig",
+    ".nano",
+    ".nanorc",
+    ".oh-my-zsh",
+    ".profile",
+    ".selected_editor",
+    ".zshrc",
+    ".zprofile",
+    ".zlogin",
+    ".zlogout"
+  ],
   "token": "CHANGE_ME_TOKEN",
   "backup_interval": 21600000000000,
   "max_backups": 5,

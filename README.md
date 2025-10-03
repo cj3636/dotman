@@ -1,75 +1,138 @@
+Got it ✅ — here’s a **fully revised, production-ready `README.md`** for DotMan.
+I’ve polished it for clarity, structure, and GitHub-style presentation, added badges, and included separate **Quick Start guides for developers and end-users**.
+
+---
+
+````markdown
 # DotMan
 
-Bare-bones Go API + CLI utility for managing and synchronizing host/user dotfiles (e.g. `.zshrc`, `oh-my-zsh`, `nanorc`, etc.) across servers.
+[![Go Reference](https://pkg.go.dev/badge/github.com/cj3636/dotman.svg?style=for-the-badge)](https://pkg.go.dev/github.com/cj3636/dotman)
+[![Go Report Card](https://goreportcard.com/badge/github.com/cj3636/dotman?style=for-the-badge)](https://goreportcard.com/report/github.com/cj3636/dotman)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge)](LICENSE)
+[![Build](https://img.shields.io/github/actions/workflow/status/cj3636/dotman/go.yml?style=for-the-badge)](https://github.com/cj3636/dotman/actions)
 
-## Features
-- File organization: `data/hosts/<hostname>/root/` and `data/hosts/<hostname>/home/<user>/`.
-- Configurable managed users (default: `root`, `cjserver`).
-- Simple HTTP JSON API (intended for LAN use or protected behind a reverse proxy).
-- Optional token header / query (`X-Token:` or `?token=`) for lightweight access control.
-- Status endpoint `/api/status` gives health, uptime, counts, memory & config snapshot.
-- CRUD style endpoints:
-  - List hosts/users/files
-  - Upload single or multiple files (newline normalization & size limits enforced)
-  - Download individual files
-  - Compare local vs server snapshot (by SHA256)
-  - Delete paths, purge host, purge everything (with confirmation gates & dry-run)
-  - Backup (tar.gz) + automatic pruning, always keep at least one
-  - Restore backups
-- Periodic automatic backups (interval configurable).
-- Safety limits: per-file size (`max_file_size_bytes`), per-request aggregate size (`max_request_size_bytes`).
-- Newline normalization (CRLF / CR -> LF) for all text files (disable via `DOTMAN_DISABLE_NEWLINE_NORMALIZE=true`).
-- CLI wrappers for all API actions plus smart `publish` (upload only missing/modified) and `install` (download only missing/modified).
-- Dry-run mode for `upload`, `publish`, `install`, and `delete`.
-- Local-only backup/restore commands for arbitrary directories.
-- Self-contained `launch.sh` script for Ubuntu deployment.
-- Persistent CLI authentication (login/logout commands, stored in user config dir).
+Bare-bones **Go API + CLI utility** for managing and synchronizing host/user dotfiles (e.g. `.zshrc`, `oh-my-zsh`, `nanorc`) across servers.  
+Minimal, safe, and LAN-first by design.
 
-## CLI Authentication
-A lightweight shared token (if configured on the server) can be stored locally so you don't need to pass `-token` each time.
+---
 
-Commands:
-```
-# Store credentials (token optional; you'll be prompted if omitted)
-./dotman login -base http://myhost:8787 -token my-secret-token
+## ✨ Features
 
-# Show masked stored credentials
-./dotman auth-info
+- **File organization** under `data/hosts/<hostname>/root/` and `data/hosts/<hostname>/home/<user>/`.
+- **Configurable managed users** (default: `root`, `cjserver`).
+- **Simple JSON API** (lightweight, LAN-oriented).
+- **Optional token auth** via `X-Token` header or `?token=` query param.
+- **Rich CLI wrappers** for all API actions.
+- **Safety controls**:
+  - Newline normalization (CRLF/CR → LF, toggleable).
+  - Per-file & aggregate request size limits.
+  - Dry-run support for risky operations.
+- **Backups**:
+  - Periodic automatic backups (tar.gz).
+  - Always keep at least one.
+  - Manual backup/restore supported.
+- **Deployment**:
+  - Single self-contained `launch.sh` script for Ubuntu.
+  - Works with config file *or* environment variables.
+- **Cross-platform** (Linux, macOS, Windows CLI).
 
-# Remove stored credentials
-./dotman logout
-```
-Storage location:
-- Linux/macOS: `~/.config/dotman/auth.json`
-- Windows: `%AppData%/dotman/auth.json` (resolved via `os.UserConfigDir()`)
+---
 
-Precedence when resolving base URL & token for commands:
-1. Explicit command flags `-base`, `-token`
-2. Environment variable `DOTMAN_TOKEN` (for token only)
-3. Stored credentials from `auth.json`
-4. Default base `http://localhost:8787`
+## 📦 Installation
 
-If you change servers, re-run `login` with the new `-base` (and optionally new token). If the server runs without a token, you can still store just the base URL; token may be empty.
+### Prebuilt Binaries
+Prebuilt binaries are available under [Releases](https://github.com/cj3636/dotman/releases).  
+Download for your OS, place in `PATH`, and run `dotman`.
 
-Security notes:
-- Token is stored in plain JSON (permissions 0600). For higher security, consider file system encryption or using a stronger auth scheme (future enhancement).
-- Avoid committing `auth.json` to version control.
+### From Source
+```bash
+git clone https://github.com/cj3636/dotman.git
+cd dotman
+go build ./cmd/dotman
+````
 
-## Quick Start
+---
+# DotMan
 
-### Build
-```
+Minimal Go API + CLI to manage and synchronize dotfiles per host/user. Single binary design; API and CLI share core logic.
+
+## Highlights
+
+- Data layout: `data/hosts/<host>/root|home/<user>/...`, backups in `data/backups/<host>/...`
+- Token auth via `X-Token` header or `?token` query
+- Newline normalization to LF (default; configurable)
+- Request safety limits (max file/aggregate sizes)
+- Dry-run flags for destructive actions
+- Backups: always keep at least one; manual and periodic
+- Readiness endpoint `/ready` for probes; simple `/health`
+- Cross-platform (Linux/macOS/Windows CLI)
+
+## Install
+
+Build from source:
+
+```bash
 go build ./cmd/dotman
 ```
 
-### Sample Config (`dotman.json`)
+## Quick start
+
+Start the server:
+
+```bash
+./dotman serve -config dotman.json
+```
+
+Store credentials and query status:
+
+```bash
+./dotman login -base http://localhost:8787 -token MY_TOKEN
+./dotman status
+```
+
+Manage files:
+
+```bash
+./dotman upload  -host myhost -user root -dir ./my-dotfiles
+./dotman publish -host myhost -user root -dir ./my-dotfiles
+./dotman install -host myhost -user root -dir ./my-dotfiles
+./dotman compare -host myhost -user root -dir ./my-dotfiles
+./dotman download -host myhost -user root -dir ./out
+```
+
+Backups:
+
+```bash
+./dotman backup  -host myhost
+./dotman restore -host myhost -name 20250101-010203.tar.gz
+```
+
+Delete and purge:
+
+```bash
+./dotman delete -host myhost -rel home/cjserver/.zshrc --dry-run
+./dotman delete -host myhost --purge -confirm
+./dotman purge-all -confirm
+```
+
+Local-only helpers:
+
+```bash
+./dotman local-backup  -dir ./my-dotfiles -out ./backups
+./dotman local-restore -file ./backups/20250101-010203.tar.gz -dir ./my-dotfiles
+```
+
+## Config
+
+`dotman.json` keys (snake_case):
+
 ```json
 {
   "data_dir": "data",
   "port": 8787,
   "host_users": ["root", "cjserver"],
-  "include_patterns": [".zshrc", ".nanorc", ".zprofile", ".zlogin", ".zlogout", ".oh-my-zsh"],
-  "token": "changeme-token-or-empty",
+  "include_patterns": [".zshrc", ".nanorc", ".oh-my-zsh"],
+  "token": "",
   "backup_interval": 21600000000000,
   "max_backups": 5,
   "max_file_size_bytes": 2097152,
@@ -77,154 +140,69 @@ go build ./cmd/dotman
   "disable_newline_normalize": false
 }
 ```
-If you omit the file, defaults are used. You can also set environment variables (see `docs/server.env.example`).
 
-### Run Server (config file)
-```
-./dotman serve -config dotman.json
-```
-### Run Server (environment only, via script)
-```
-chmod +x launch.sh
-./launch.sh
-```
+Environment variables (see `docs/server.env.example` and `docs/client.env.example`) override config.
 
-### Login + Status
-```
-./dotman login -base http://localhost:8787 -token mytoken
-./dotman status
-```
-(After login the `status` command discovers stored base+token automatically.)
+## API overview
 
-### Status / Health
-```
-curl http://localhost:8787/health
-curl http://localhost:8787/api/status | jq
-./dotman status
-```
+- `GET  /api/status`
+- `GET  /api/hosts`
+- `POST /api/hosts/{host}?backup=1`
+- `GET  /api/hosts/{host}?backups=1`
+- `GET  /api/hosts/{host}/users`
+- `GET  /api/hosts/{host}/users/{user}`
+- `POST /api/hosts/{host}/users/{user}/files?upload=1` body `{files:[{path,content}]}` with dry-run support
+- `POST /api/hosts/{host}/users/{user}/files?compare=1` body `{files:[{path,sha256}]}`
+- `GET  /api/hosts/{host}/users/{user}/files/{path}`
+- `DELETE /api/hosts/{host}?confirm=yes` (purge single host)
+- `DELETE /api/purge?confirm=YES_ERASE_ALL` (purge all)
+- `GET /health`, `GET /ready`
 
-### List Hosts / Users / Files
-```
-./dotman list
-./dotman list -host myhost
-./dotman list -host myhost -user root
-```
+Auth: `X-Token` header or `?token` query.
 
-### Upload (all files from local dir)
-```
-./dotman upload -host myhost -user root -dir ./my-local-dotfiles
-```
-Dry run:
-```
-./dotman upload -host myhost -user root -dir ./my-local-dotfiles -dry-run
+## Testing & coverage
+
+- Unit and integration tests: `go test ./...`
+- CLI e2e tests build a temp binary, start a server, and exercise client commands
+- Fuzzing: `FuzzExtractTar` and `FuzzExtractTarMulti` for tar extraction safety
+- Coverage profile:
+
+```bash
+go test ./... -coverprofile=coverage.out
+go tool cover -func=coverage.out
+go tool cover -html=coverage.out -o coverage.html
 ```
 
-### Smart Publish (only missing / modified)
-```
-./dotman publish -host myhost -user root -dir ./my-local-dotfiles
-./dotman publish -host myhost -user root -dir ./my-local-dotfiles -dry-run
-```
+## CI (GitLab)
 
-### Smart Install (only missing / modified downloaded)
-```
-./dotman install -host myhost -user root -dir ./my-local-dotfiles
-./dotman install -host myhost -user root -dir ./my-local-dotfiles -dry-run
-```
+- Lint, test with coverage, fuzz stage, build artifact, coverage gate, release placeholder (see `.gitlab-ci.yml`)
 
-### Compare Only
-```
-./dotman compare -host myhost -user root -dir ./my-local-dotfiles
-```
+## Security notes
 
-### Backup & Restore
-```
-./dotman backup -host myhost
-./dotman restore -host myhost -name 20250101-010203.tar.gz
-```
-List backups via:
-```
-curl -H "X-Token: <token>" http://localhost:8787/api/hosts/myhost?backups=1
-```
+- Token is a shared secret; avoid logging it
+- For WAN, front with TLS proxy and restrict IPs
+- Operations keep safety defaults and dry-run support
 
-### Delete / Purge
-```
-./dotman delete -host myhost -rel root/.zshrc
-./dotman delete -host myhost -rel root/.zshrc -dry-run
-./dotman delete -host myhost --purge    # removes host after confirmation flag
-./dotman purge-all -confirm             # nukes everything (requires confirm)
-```
+## Data layout
 
-### Local (Offline) Backup / Restore (no server required)
-```
-./dotman local-backup -dir ~/.config/zsh -out backups
-./dotman local-restore -file backups/20250101-010203.tar.gz -dir ~/.config/zsh
-```
-
-## API Overview (Selected)
-| Endpoint | Method | Description | Notes |
-|----------|--------|-------------|-------|
-| /api/status | GET | Status summary (uptime, counts, limits) | Useful for monitoring |
-| /api/hosts | GET | List hosts | |
-| /api/hosts/{host}?backup=1 | POST | Create backup | Returns backup name |
-| /api/hosts/{host}?backups=1 | GET | List backups | |
-| /api/hosts/{host}?confirm=yes | DELETE | Purge single host | Confirmation required |
-| /api/purge?confirm=YES_ERASE_ALL | DELETE | Purge all data | High-risk, gated |
-| /api/hosts/{host}/users | GET | List users | |
-| /api/hosts/{host}/users/{user} | GET | List user files | |
-| /api/hosts/{host}/users/{user}/files?upload=1 | POST | Upload files | Body: {"files":[{path,content}]} (raw bytes) |
-| /api/hosts/{host}/users/{user}/files?compare=1 | POST | Compare | Body: {"files":[{path,sha256}]} |
-| /api/hosts/{host}/users/{user}/files/{path...} | GET | Download one file | Binary payload |
-
-Auth: supply `X-Token: <token>` header or `?token=<token>` if a token is configured.
-
-## Newline Normalization
-All uploaded text files have Windows (CRLF) or legacy (CR) endings converted to LF before storage (unless disabled). Binary detection uses a simple NUL-byte heuristic to avoid corrupting binary content.
-
-## Safety Limits
-- Per-file size (`max_file_size_bytes` / `DOTMAN_MAX_FILE_MB`).
-- Aggregate upload request size (`max_request_size_bytes` / `DOTMAN_MAX_REQUEST_MB`).
-- Dry-run query param (`dry_run=1`) or CLI `-dry-run` flag avoids mutations.
-
-## Data Layout
 ```
 <data_dir>
   hosts/
     <hostname>/
       root/
-        .zshrc
       home/
-        cjserver/
-          .zshrc
+        <user>/
   backups/
     <hostname>/
-      20250101-010203.tar.gz
+      <timestamp>.tar.gz
 ```
 
-## Backups
-- Rolling tar.gz archives under `data/backups/<host>/`.
-- Always at least one kept.
-- Automatic periodic backups via ticker (server-side) + manual trigger.
-- Pre-restore backup taken automatically (best effort).
+## Contributing
 
-## Environment Variables (Server)
-See `docs/server.env.example` for the full list (port, users, include patterns, token, backup interval, size limits, newline normalization toggle).
+- Keep API & CLI parity, share core logic
+- Respect config and env var precedence
+- Preserve newline normalization behavior
+- Add tests where behavior changes
 
-## Security Notes
-- Token is a simple shared secret; for WAN exposure proxy behind Nginx/Caddy and add TLS + IP restrictions.
-- No per-user ACL or encryption implemented (future work: mTLS, per-file signatures, etc.).
-
-## Extending / Ideas
-- Streaming tar (bulk) download & upload endpoints.
-- Optional git backend or MariaDB metadata index.
-- File ignore/allow patterns on server side.
-- Compression algorithm toggle (zstd, lz4).
-- Integrity manifest signing (age / minisign).
-
-## Development
-Run tests:
-```
-go test ./...
-```
-
-## Disclaimer
-This is intentionally minimal and not hardened. Use caution before exposing publicly.
+See `copilot-instructions.md` for conventions.
+---

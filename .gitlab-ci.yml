@@ -1,0 +1,107 @@
+stages:
+  - lint
+  - test
+  - fuzz
+  - build
+  - release
+
+variables:
+  GO_VERSION: "1.24"
+  CGO_ENABLED: "0"
+  GOPROXY: "https://proxy.golang.org,direct"
+  # Where we'll store coverage profile
+  COVER_PROFILE: coverage.out
+
+# Cache Go module downloads & build cache
+cache:
+  key: ${CI_COMMIT_REF_SLUG}
+  paths:
+    - go.sum
+    - go.mod
+    - $GOCACHE
+    - $GOMODCACHE
+  policy: pull-push
+
+.before_go: &before_go |
+  echo "Using Go $(go version)";
+  go env -w CGO_ENABLED=${CGO_ENABLED};
+  go mod download;
+
+lint:
+  stage: lint
+  image: golang:${GO_VERSION}
+  script:
+    - *before_go
+    - go vet ./...
+    - go build ./...
+  allow_failure: false
+
+unit_test:
+  stage: test
+  image: golang:${GO_VERSION}
+  script:
+    - *before_go
+    - go test ./... -coverprofile=${COVER_PROFILE} -covermode=atomic
+    - go tool cover -func=${COVER_PROFILE} | tee coverage.txt
+    - awk '/total:/ {print "TOTAL_COVERAGE=" $3}' coverage.txt >> coverage.env
+  artifacts:
+    when: always
+    paths:
+      - ${COVER_PROFILE}
+      - coverage.txt
+      - coverage.env
+
+# Simple fuzz stage (time-boxed) for extractTar fuzz test.
+fuzz_extract_tar:
+  stage: fuzz
+  image: golang:${GO_VERSION}
+  script:
+    - *before_go
+    - echo "Running limited fuzzing (30s)";
+    - go test ./cmd/dotman -run=^$ -fuzz=FuzzExtractTar -fuzztime=30s || true
+  allow_failure: true
+  artifacts:
+    when: always
+    paths:
+      - testdata/fuzz
+
+build_binary:
+  stage: build
+  image: golang:${GO_VERSION}
+  script:
+    - *before_go
+    - go build -trimpath -ldflags "-s -w" -o dist/dotman ./cmd/dotman
+    - test -f dist/dotman || (echo "build failed" && exit 1)
+  artifacts:
+    paths:
+      - dist/dotman
+
+# Optional release job placeholder (manual) - adapt to your self-hosted registry or package storage.
+release_placeholder:
+  stage: release
+  image: alpine:latest
+  script:
+    - echo "Implement packaging/signing here";
+  when: manual
+  needs:
+    - build_binary
+  artifacts:
+    paths:
+      - dist/dotman
+
+# Example coverage threshold enforcement (fail if below 50%). Add after reviewing baseline.
+coverage_gate:
+  stage: test
+  image: alpine:latest
+  needs: [unit_test]
+  script:
+    - >-
+      set -euo pipefail;
+      grep TOTAL_COVERAGE coverage.txt || { echo "No coverage total found"; exit 1; };
+      PCT=$(grep total: coverage.txt | awk '{print $3}' | sed 's/%//');
+      echo "Total coverage: $PCT%";
+      THRESH=50;
+      if [ "${PCT%.*}" -lt "$THRESH" ]; then echo "Coverage below $THRESH%"; exit 1; fi;
+  dependencies:
+    - unit_test
+  allow_failure: false

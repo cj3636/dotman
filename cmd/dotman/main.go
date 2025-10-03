@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	console "DotMan" // alias root module (package console)
 	"DotMan/internal/config"
+	"DotMan/internal/console"
 	"DotMan/internal/server"
 	"DotMan/internal/storage"
 )
