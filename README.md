@@ -15,7 +15,7 @@ Bare-bones Go API + CLI utility for managing and synchronizing host/user dotfile
   - Compare local vs server snapshot (by SHA256)
   - Delete paths, purge host, purge everything (with confirmation gates & dry-run)
   - Backup (tar.gz) + automatic pruning, always keep at least one
-  - Restore from selected backup (pre-restore backup taken automatically)
+  - Restore backups
 - Periodic automatic backups (interval configurable).
 - Safety limits: per-file size (`max_file_size_bytes`), per-request aggregate size (`max_request_size_bytes`).
 - Newline normalization (CRLF / CR -> LF) for all text files (disable via `DOTMAN_DISABLE_NEWLINE_NORMALIZE=true`).
@@ -23,6 +23,37 @@ Bare-bones Go API + CLI utility for managing and synchronizing host/user dotfile
 - Dry-run mode for `upload`, `publish`, `install`, and `delete`.
 - Local-only backup/restore commands for arbitrary directories.
 - Self-contained `launch.sh` script for Ubuntu deployment.
+- Persistent CLI authentication (login/logout commands, stored in user config dir).
+
+## CLI Authentication
+A lightweight shared token (if configured on the server) can be stored locally so you don't need to pass `-token` each time.
+
+Commands:
+```
+# Store credentials (token optional; you'll be prompted if omitted)
+./dotman login -base http://myhost:8787 -token my-secret-token
+
+# Show masked stored credentials
+./dotman auth-info
+
+# Remove stored credentials
+./dotman logout
+```
+Storage location:
+- Linux/macOS: `~/.config/dotman/auth.json`
+- Windows: `%AppData%/dotman/auth.json` (resolved via `os.UserConfigDir()`)
+
+Precedence when resolving base URL & token for commands:
+1. Explicit command flags `-base`, `-token`
+2. Environment variable `DOTMAN_TOKEN` (for token only)
+3. Stored credentials from `auth.json`
+4. Default base `http://localhost:8787`
+
+If you change servers, re-run `login` with the new `-base` (and optionally new token). If the server runs without a token, you can still store just the base URL; token may be empty.
+
+Security notes:
+- Token is stored in plain JSON (permissions 0600). For higher security, consider file system encryption or using a stronger auth scheme (future enhancement).
+- Avoid committing `auth.json` to version control.
 
 ## Quick Start
 
@@ -57,6 +88,13 @@ If you omit the file, defaults are used. You can also set environment variables 
 chmod +x launch.sh
 ./launch.sh
 ```
+
+### Login + Status
+```
+./dotman login -base http://localhost:8787 -token mytoken
+./dotman status
+```
+(After login the `status` command discovers stored base+token automatically.)
 
 ### Status / Health
 ```

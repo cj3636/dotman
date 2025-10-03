@@ -22,6 +22,8 @@ import (
 	"DotMan/internal/storage"
 )
 
+const defaultBase = "http://localhost:8787"
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -57,6 +59,12 @@ func main() {
 		localBackupCmd(os.Args[2:])
 	case "local-restore":
 		localRestoreCmd(os.Args[2:])
+	case "login":
+		loginCmd(os.Args[2:])
+	case "logout":
+		logoutCmd(os.Args[2:])
+	case "auth-info":
+		authInfoCmd()
 	default:
 		usage()
 	}
@@ -66,6 +74,9 @@ func usage() {
 	console.Print("dotman minimal utility")
 	fmt.Println(`Commands:
   serve -start server
+  login  -base <url> -token <token> (stores credentials)
+  logout (clears stored credentials)
+  auth-info (print stored credentials summary)
   status                          (server status / health / summary)
   list -host <h> [-user <u>]
   compare -host <h> -user <u> -dir <localDir>
@@ -81,13 +92,78 @@ func usage() {
   local-restore -file <backup.tar[.gz]> -dir <targetDir>`)
 }
 
-func loadConfig(path string) config.Config {
-	cfg, err := config.Load(path)
+// ------------------- Auth Persistence ---------------------------------------
+
+type clientAuth struct {
+	BaseURL string    `json:"base"`
+	Token   string    `json:"token"`
+	SavedAt time.Time `json:"saved_at"`
+}
+
+func authFilePath() (string, error) {
+	dir, err := os.UserConfigDir()
 	if err != nil {
-		console.PrintFail(fmt.Sprintf("config error: %v", err))
-		os.Exit(1)
+		return "", err
 	}
-	return cfg
+	p := filepath.Join(dir, "dotman")
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		return "", err
+	}
+	return filepath.Join(p, "auth.json"), nil
+}
+
+func loadAuth() (*clientAuth, error) {
+	p, err := authFilePath()
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	var a clientAuth
+	if err := json.Unmarshal(b, &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func saveAuth(a clientAuth) error {
+	p, err := authFilePath()
+	if err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(a, "", "  ")
+	return os.WriteFile(p, b, 0o600)
+}
+
+func deleteAuth() error {
+	p, err := authFilePath()
+	if err != nil {
+		return err
+	}
+	return os.Remove(p)
+}
+
+// resolveBaseToken chooses (precedence): explicit flag/env > stored creds > defaultBase
+func resolveBaseToken(baseFlag, tokenFlag string) (string, string) {
+	base := baseFlag
+	if base == "" {
+		base = defaultBase
+	}
+	tok := tokenFlag
+	if tok == "" { // try stored
+		if a, err := loadAuth(); err == nil {
+			if tokenFlag == "" { // still empty
+				tok = a.Token
+			}
+			// only override base if user didn't explicitly set a custom (we can't know; use heuristic on defaultBase or empty)
+			if baseFlag == "" || baseFlag == defaultBase {
+				base = a.BaseURL
+			}
+		}
+	}
+	return base, tok
 }
 
 // ------------------- Serve --------------------------------------------------
@@ -116,10 +192,11 @@ func serveCmd(args []string) {
 // ------------------- Status -------------------------------------------------
 func statusCmd(args []string) {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	base := fs.String("base", "http://localhost:8787", "server base URL")
+	base := fs.String("base", defaultBase, "server base URL")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	fs.Parse(args)
-	res := getJSON(fmt.Sprintf("%s/api/status", *base), *token)
+	b, t := resolveBaseToken(*base, *token)
+	res := getJSON(fmt.Sprintf("%s/api/status", b), t)
 	pretty(res)
 }
 
@@ -128,20 +205,21 @@ func listCmd(args []string) {
 	fs := flag.NewFlagSet("list", flag.ExitOnError)
 	host := fs.String("host", "", "hostname")
 	user := fs.String("user", "", "username")
-	base := fs.String("base", "http://localhost:8787", "server base URL")
+	base := fs.String("base", defaultBase, "server base URL")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if *host == "" { // list hosts
-		res := getJSON(*base+"/api/hosts", *token)
+		res := getJSON(b+"/api/hosts", t)
 		pretty(res)
 		return
 	}
 	if *user == "" { // list users
-		res := getJSON(fmt.Sprintf("%s/api/hosts/%s/users", *base, *host), *token)
+		res := getJSON(fmt.Sprintf("%s/api/hosts/%s/users", b, *host), t)
 		pretty(res)
 		return
 	}
-	res := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", *base, *host, *user), *token)
+	res := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", b, *host, *user), t)
 	pretty(res)
 }
 
@@ -151,9 +229,10 @@ func compareCmd(args []string) {
 	host := fs.String("host", "", "hostname")
 	user := fs.String("user", "", "username")
 	dir := fs.String("dir", "", "local directory")
-	base := fs.String("base", "http://localhost:8787", "base url")
+	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if *host == "" || *user == "" || *dir == "" {
 		console.PrintFail("missing flags")
 		return
@@ -162,10 +241,10 @@ func compareCmd(args []string) {
 	payload := map[string]any{"files": clientFiles}
 	var buf strings.Builder
 	json.NewEncoder(&buf).Encode(payload)
-	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?compare=1", *base, *host, *user)
+	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?compare=1", b, *host, *user)
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
-	if *token != "" {
-		req.Header.Set("X-Token", *token)
+	if t != "" {
+		req.Header.Set("X-Token", t)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -185,10 +264,11 @@ func uploadCmd(args []string) {
 	host := fs.String("host", "", "hostname")
 	user := fs.String("user", "", "username")
 	dir := fs.String("dir", "", "local directory")
-	base := fs.String("base", "http://localhost:8787", "base url")
+	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	dry := fs.Bool("dry-run", false, "dry run")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if *host == "" || *user == "" || *dir == "" {
 		console.PrintFail("missing flags")
 		return
@@ -197,13 +277,13 @@ func uploadCmd(args []string) {
 	payload := map[string]any{"files": files}
 	var buf strings.Builder
 	json.NewEncoder(&buf).Encode(payload)
-	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", *base, *host, *user)
+	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", b, *host, *user)
 	if *dry {
 		url += "&dry_run=1"
 	}
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
-	if *token != "" {
-		req.Header.Set("X-Token", *token)
+	if t != "" {
+		req.Header.Set("X-Token", t)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -223,17 +303,18 @@ func publishCmd(args []string) {
 	host := fs.String("host", "", "hostname")
 	user := fs.String("user", "", "username")
 	dir := fs.String("dir", "", "local directory")
-	base := fs.String("base", "http://localhost:8787", "base url")
+	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	dry := fs.Bool("dry-run", false, "dry run")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if *host == "" || *user == "" || *dir == "" {
 		console.PrintFail("missing flags")
 		return
 	}
 	clientFiles := collectLocal(*dir)
 	// compare
-	cmp := doCompare(*base, *token, *host, *user, clientFiles)
+	cmp := doCompare(b, t, *host, *user, clientFiles)
 	obj, _ := cmp.(map[string]any)
 	missing := toStringSlice(obj["missing"])
 	modified := toStringSlice(obj["modified"])
@@ -242,10 +323,6 @@ func publishCmd(args []string) {
 		need[p] = struct{}{}
 	}
 	var upload []storage.FileData
-	localMap := map[string]string{}
-	for _, fm := range clientFiles {
-		localMap[fm.Path] = fm.SHA256
-	}
 	for _, f := range gatherUpload(*dir) {
 		if _, ok := need[f.Path]; ok {
 			upload = append(upload, f)
@@ -258,13 +335,13 @@ func publishCmd(args []string) {
 	payload := map[string]any{"files": upload}
 	var buf strings.Builder
 	json.NewEncoder(&buf).Encode(payload)
-	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", *base, *host, *user)
+	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", b, *host, *user)
 	if *dry {
 		url += "&dry_run=1"
 	}
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
-	if *token != "" {
-		req.Header.Set("X-Token", *token)
+	if t != "" {
+		req.Header.Set("X-Token", t)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -284,10 +361,11 @@ func installCmd(args []string) {
 	host := fs.String("host", "", "hostname")
 	user := fs.String("user", "", "username")
 	dir := fs.String("dir", "", "local directory")
-	base := fs.String("base", "http://localhost:8787", "base url")
+	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	dry := fs.Bool("dry-run", false, "dry run (show plan only)")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if *host == "" || *user == "" || *dir == "" {
 		console.PrintFail("missing flags")
 		return
@@ -297,7 +375,7 @@ func installCmd(args []string) {
 	for _, f := range local {
 		localMap[f.Path] = f.SHA256
 	}
-	meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", *base, *host, *user), *token)
+	meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", b, *host, *user), t)
 	m := meta.(map[string]any)
 	arr, _ := m["files"].([]any)
 	var toDownload []map[string]string
@@ -316,21 +394,21 @@ func installCmd(args []string) {
 	}
 	for _, item := range toDownload {
 		path := item["path"]
-		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files/%s", *base, *host, *user, path)
+		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files/%s", b, *host, *user, path)
 		req, _ := http.NewRequest(http.MethodGet, url, nil)
-		if *token != "" {
-			req.Header.Set("X-Token", *token)
+		if t != "" {
+			req.Header.Set("X-Token", t)
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			console.PrintWarn(err.Error())
 			continue
 		}
-		b, _ := io.ReadAll(resp.Body)
+		bts, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		localPath := filepath.Join(*dir, path)
 		os.MkdirAll(filepath.Dir(localPath), 0o755)
-		os.WriteFile(localPath, b, 0o600)
+		os.WriteFile(localPath, bts, 0o600)
 		console.PrintOK("installed " + path)
 	}
 }
@@ -341,35 +419,36 @@ func downloadCmd(args []string) {
 	host := fs.String("host", "", "hostname")
 	user := fs.String("user", "", "username")
 	dir := fs.String("dir", "", "local dir to save")
-	base := fs.String("base", "http://localhost:8787", "base url")
+	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if *host == "" || *user == "" || *dir == "" {
 		console.PrintFail("missing flags")
 		return
 	}
 	// list remote files then download sequentially
-	meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", *base, *host, *user), *token)
+	meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", b, *host, *user), t)
 	m := meta.(map[string]any)
 	arr, _ := m["files"].([]any)
 	for _, it := range arr {
 		obj := it.(map[string]any)
 		path := obj["path"].(string)
-		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files/%s", *base, *host, *user, path)
+		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files/%s", b, *host, *user, path)
 		req, _ := http.NewRequest(http.MethodGet, url, nil)
-		if *token != "" {
-			req.Header.Set("X-Token", *token)
+		if t != "" {
+			req.Header.Set("X-Token", t)
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			console.PrintWarn(err.Error())
 			continue
 		}
-		b, _ := io.ReadAll(resp.Body)
+		bts, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		localPath := filepath.Join(*dir, path)
 		os.MkdirAll(filepath.Dir(localPath), 0o755)
-		os.WriteFile(localPath, b, 0o600)
+		os.WriteFile(localPath, bts, 0o600)
 		console.PrintOK("downloaded " + path)
 	}
 }
@@ -378,14 +457,15 @@ func downloadCmd(args []string) {
 func backupCmd(args []string) {
 	fs := flag.NewFlagSet("backup", flag.ExitOnError)
 	host := fs.String("host", "", "host")
-	base := fs.String("base", "http://localhost:8787", "base url")
+	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if *host == "" {
 		console.PrintFail("missing -host")
 		return
 	}
-	res := postEmpty(fmt.Sprintf("%s/api/hosts/%s?backup=1", *base, *host), *token)
+	res := postEmpty(fmt.Sprintf("%s/api/hosts/%s?backup=1", b, *host), t)
 	pretty(res)
 }
 
@@ -394,9 +474,10 @@ func restoreCmd(args []string) {
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
 	host := fs.String("host", "", "host")
 	name := fs.String("name", "", "backup name")
-	base := fs.String("base", "http://localhost:8787", "base url")
+	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if *host == "" || *name == "" {
 		console.PrintFail("missing flags")
 		return
@@ -404,10 +485,10 @@ func restoreCmd(args []string) {
 	payload := map[string]string{"name": *name}
 	var buf strings.Builder
 	json.NewEncoder(&buf).Encode(payload)
-	url := fmt.Sprintf("%s/api/hosts/%s/restore", *base, *host)
+	url := fmt.Sprintf("%s/api/hosts/%s/restore", b, *host)
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
-	if *token != "" {
-		req.Header.Set("X-Token", *token)
+	if t != "" {
+		req.Header.Set("X-Token", t)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -427,19 +508,20 @@ func deleteCmd(args []string) {
 	host := fs.String("host", "", "host")
 	rel := fs.String("rel", "", "relative path (optional)")
 	purge := fs.Bool("purge", false, "purge entire host")
-	base := fs.String("base", "http://localhost:8787", "base url")
+	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	dry := fs.Bool("dry-run", false, "dry run")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if *host == "" {
 		console.PrintFail("missing -host")
 		return
 	}
 	var url string
 	if *purge {
-		url = fmt.Sprintf("%s/api/hosts/%s?confirm=yes", *base, *host)
+		url = fmt.Sprintf("%s/api/hosts/%s?confirm=yes", b, *host)
 	} else if *rel != "" {
-		url = fmt.Sprintf("%s/api/hosts/%s/delete/%s?confirm=yes", *base, *host, *rel)
+		url = fmt.Sprintf("%s/api/hosts/%s/delete/%s?confirm=yes", b, *host, *rel)
 	} else {
 		console.PrintFail("need -rel or --purge")
 		return
@@ -452,8 +534,8 @@ func deleteCmd(args []string) {
 		}
 	}
 	req, _ := http.NewRequest(http.MethodDelete, url, nil)
-	if *token != "" {
-		req.Header.Set("X-Token", *token)
+	if t != "" {
+		req.Header.Set("X-Token", t)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -470,17 +552,18 @@ func deleteCmd(args []string) {
 func purgeAllCmd(args []string) {
 	fs := flag.NewFlagSet("purge-all", flag.ExitOnError)
 	confirm := fs.Bool("confirm", false, "confirm purge all data")
-	base := fs.String("base", "http://localhost:8787", "base url")
+	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
 	if !*confirm {
 		console.PrintFail("must pass -confirm to proceed")
 		return
 	}
-	url := fmt.Sprintf("%s/api/purge?confirm=YES_ERASE_ALL", *base)
+	url := fmt.Sprintf("%s/api/purge?confirm=YES_ERASE_ALL", b)
 	req, _ := http.NewRequest(http.MethodDelete, url, nil)
-	if *token != "" {
-		req.Header.Set("X-Token", *token)
+	if t != "" {
+		req.Header.Set("X-Token", t)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -776,6 +859,61 @@ func extractTar(src, target string) error {
 		}
 	}
 	return nil
+}
+
+// loadConfig was omitted in earlier refactor; reintroduce.
+func loadConfig(path string) config.Config {
+	cfg, err := config.Load(path)
+	if err != nil {
+		console.PrintFail(fmt.Sprintf("config error: %v", err))
+		os.Exit(1)
+	}
+	return cfg
+}
+
+func loginCmd(args []string) {
+	fs := flag.NewFlagSet("login", flag.ExitOnError)
+	base := fs.String("base", "", "server base URL (e.g. http://host:8787)")
+	token := fs.String("token", "", "auth token (optional)")
+	fs.Parse(args)
+	b := strings.TrimSpace(*base)
+	if b == "" {
+		console.PrintFail("-base required")
+		return
+	}
+	if *token == "" { // prompt for token (not hidden for simplicity)
+		fmt.Print("Enter token (leave empty for none): ")
+		var inp string
+		_, _ = fmt.Scanln(&inp)
+		*token = strings.TrimSpace(inp)
+	}
+	a := clientAuth{BaseURL: b, Token: *token, SavedAt: time.Now()}
+	if err := saveAuth(a); err != nil {
+		console.PrintFail(err.Error())
+		return
+	}
+	console.PrintOK("credentials saved for " + b)
+}
+
+func logoutCmd(args []string) {
+	if err := deleteAuth(); err != nil {
+		console.PrintWarn(fmt.Sprintf("no stored credentials or error: %v", err))
+		return
+	}
+	console.PrintOK("stored credentials removed")
+}
+
+func authInfoCmd() {
+	a, err := loadAuth()
+	if err != nil {
+		console.PrintWarn(fmt.Sprintf("no stored credentials (%v)", err))
+		return
+	}
+	mask := a.Token
+	if len(mask) > 6 {
+		mask = mask[:3] + "..." + mask[len(mask)-3:]
+	}
+	pretty(map[string]any{"base": a.BaseURL, "token": mask, "saved_at": a.SavedAt.Format(time.RFC3339)})
 }
 
 // simple local publish/install pseudo-commands could be added here
