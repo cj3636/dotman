@@ -1,60 +1,16 @@
-Got it ✅ — here’s a **fully revised, production-ready `README.md`** for DotMan.
-I’ve polished it for clarity, structure, and GitHub-style presentation, added badges, and included separate **Quick Start guides for developers and end-users**.
-
----
-
-````markdown
-# DotMan
-
-[![Go Reference](https://pkg.go.dev/badge/github.com/cj3636/dotman.svg?style=for-the-badge)](https://pkg.go.dev/github.com/cj3636/dotman)
-[![Go Report Card](https://goreportcard.com/badge/github.com/cj3636/dotman?style=for-the-badge)](https://goreportcard.com/report/github.com/cj3636/dotman)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge)](LICENSE)
-[![Build](https://img.shields.io/github/actions/workflow/status/cj3636/dotman/go.yml?style=for-the-badge)](https://github.com/cj3636/dotman/actions)
-
-Bare-bones **Go API + CLI utility** for managing and synchronizing host/user dotfiles (e.g. `.zshrc`, `oh-my-zsh`, `nanorc`) across servers.  
-Minimal, safe, and LAN-first by design.
-
----
-
-## ✨ Features
-
-- **File organization** under `data/hosts/<hostname>/root/` and `data/hosts/<hostname>/home/<user>/`.
-- **Configurable managed users** (default: `root`, `cjserver`).
-- **Simple JSON API** (lightweight, LAN-oriented).
-- **Optional token auth** via `X-Token` header or `?token=` query param.
-- **Rich CLI wrappers** for all API actions.
-- **Safety controls**:
-  - Newline normalization (CRLF/CR → LF, toggleable).
-  - Per-file & aggregate request size limits.
-  - Dry-run support for risky operations.
-- **Backups**:
-  - Periodic automatic backups (tar.gz).
-  - Always keep at least one.
-  - Manual backup/restore supported.
-- **Deployment**:
-  - Single self-contained `launch.sh` script for Ubuntu.
-  - Works with config file *or* environment variables.
-- **Cross-platform** (Linux, macOS, Windows CLI).
-
----
-
-## 📦 Installation
-
-### Prebuilt Binaries
-Prebuilt binaries are available under [Releases](https://github.com/cj3636/dotman/releases).  
-Download for your OS, place in `PATH`, and run `dotman`.
-
-### From Source
-```bash
-git clone https://github.com/cj3636/dotman.git
-cd dotman
-go build ./cmd/dotman
-````
-
----
 # DotMan
 
 Minimal Go API + CLI to manage and synchronize dotfiles per host/user. Single binary design; API and CLI share core logic.
+
+# DotMan
+
+[![pipeline status](https://img.shields.io/gitlab/pipeline/cj3636/dotman/master?gitlab_url=https://git.tyss.io&style=for-the-badge)](https://git.tyss.io/cj3636/dotman/-/pipelines)
+[![coverage](https://img.shields.io/gitlab/coverage/cj3636/dotman/master?gitlab_url=https://git.tyss.io&style=for-the-badge)](https://git.tyss.io/cj3636/dotman/-/commits/master)
+[![release](https://img.shields.io/gitlab/v/release/cj3636/dotman?gitlab_url=https://git.tyss.io&style=for-the-badge)](https://git.tyss.io/cj3636/dotman/-/releases)
+
+
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge)
+
 
 ## Highlights
 
