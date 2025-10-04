@@ -1,94 +1,8 @@
-// collectLocalPatterns scans only the files/dirs in patterns, with progress output
-func collectLocalPatterns(dir string, patterns []string) []storage.FileMeta {
-       var out []storage.FileMeta
-       dir = filepath.Clean(dir)
-       var totalFiles int
-       var totalSize int64
-       for _, pat := range patterns {
-	       fullPath := filepath.Join(dir, pat)
-	       info, err := os.Lstat(fullPath)
-	       if err != nil {
-		       console.PrintWarn(fmt.Sprintf("Pattern not found: %s", pat))
-		       continue
-	       }
-	       if info.IsDir() {
-		       filepath.Walk(fullPath, func(path string, info os.FileInfo, err error) error {
-			       if err != nil || info.IsDir() {
-				       return nil
-			       }
-			       rel, _ := filepath.Rel(dir, path)
-			       sha, _ := fileHash(path)
-			       out = append(out, storage.FileMeta{Path: filepath.ToSlash(rel), Size: info.Size(), SHA256: sha})
-			       totalFiles++
-			       totalSize += info.Size()
-			       console.PrintInfo(fmt.Sprintf("Scanning: %s (%d bytes)", rel, info.Size()))
-			       console.PrintInfo(fmt.Sprintf("Running total: %d files, %d bytes", totalFiles, totalSize))
-			       return nil
-		       })
-	       } else {
-		       rel, _ := filepath.Rel(dir, fullPath)
-		       sha, _ := fileHash(fullPath)
-		       out = append(out, storage.FileMeta{Path: filepath.ToSlash(rel), Size: info.Size(), SHA256: sha})
-		       totalFiles++
-		       totalSize += info.Size()
-		       console.PrintInfo(fmt.Sprintf("Scanning: %s (%d bytes)", rel, info.Size()))
-		       console.PrintInfo(fmt.Sprintf("Running total: %d files, %d bytes", totalFiles, totalSize))
-	       }
-       }
-       return out
-}
-
-// gatherUploadPatterns scans only the files/dirs in patterns, with progress output
-func gatherUploadPatterns(dir string, patterns []string) []storage.FileData {
-       var out []storage.FileData
-       dir = filepath.Clean(dir)
-       var totalFiles int
-       var totalSize int64
-       for _, pat := range patterns {
-	       fullPath := filepath.Join(dir, pat)
-	       info, err := os.Lstat(fullPath)
-	       if err != nil {
-		       continue
-	       }
-	       if info.IsDir() {
-		       filepath.Walk(fullPath, func(path string, info os.FileInfo, err error) error {
-			       if err != nil || info.IsDir() {
-				       return nil
-			       }
-			       rel, _ := filepath.Rel(dir, path)
-			       b, err := os.ReadFile(path)
-			       if err != nil {
-				       return nil
-			       }
-			       out = append(out, storage.FileData{Path: filepath.ToSlash(rel), Content: b})
-			       totalFiles++
-			       totalSize += info.Size()
-			       console.PrintInfo(fmt.Sprintf("Preparing: %s (%d bytes)", rel, info.Size()))
-			       console.PrintInfo(fmt.Sprintf("Running total: %d files, %d bytes", totalFiles, totalSize))
-			       return nil
-		       })
-	       } else {
-		       rel, _ := filepath.Rel(dir, fullPath)
-		       b, err := os.ReadFile(fullPath)
-		       if err != nil {
-			       continue
-		       }
-		       out = append(out, storage.FileData{Path: filepath.ToSlash(rel), Content: b})
-		       totalFiles++
-		       totalSize += info.Size()
-		       console.PrintInfo(fmt.Sprintf("Preparing: %s (%d bytes)", rel, info.Size()))
-		       console.PrintInfo(fmt.Sprintf("Running total: %d files, %d bytes", totalFiles, totalSize))
-	       }
-       }
-       return out
-}
 package main
 
 import (
 	"archive/tar"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -239,7 +153,6 @@ func publishCmd(args []string) {
 	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	dry := fs.Bool("dry-run", false, "dry run")
-	all := fs.Bool("all", false, "upload all files, not just include_patterns")
 	fs.Parse(args)
 	b, t := resolveBaseToken(*base, *token)
 	cfg := loadConfig("dotman.json")
@@ -268,40 +181,40 @@ func publishCmd(args []string) {
 			baseDir = filepath.Join("/home", u)
 		}
 		console.PrintInfo(fmt.Sprintf("Publishing for user %s from %s", u, baseDir))
-			   // Only scan/include patterns, much faster
-			   localFiles := collectLocalPatterns(baseDir, cfg.IncludePatterns)
-			   if len(localFiles) == 0 {
-				   console.PrintWarn("No files matched for user " + u)
-				   continue
-			   }
-			   cmp := doCompare(b, t, h, u, localFiles)
-			   obj, _ := cmp.(map[string]any)
-			   missing := toStringSlice(obj["missing"])
-			   modified := toStringSlice(obj["modified"])
-			   need := map[string]struct{}{}
-			   for _, p := range append(missing, modified...) {
-				   need[p] = struct{}{}
-			   }
-			   // Only prepare upload for needed files
-			   var upload []storage.FileData
-			   for _, f := range gatherUploadPatterns(baseDir, cfg.IncludePatterns) {
-				   if _, ok := need[f.Path]; ok {
-					   upload = append(upload, f)
-				   }
-			   }
-			   if len(upload) == 0 {
-				   console.PrintInfo("nothing to publish for user " + u)
-				   continue
-			   }
-			   var totalSize int64
-			   for _, f := range upload {
-				   totalSize += int64(len(f.Content))
-			   }
-			   console.PrintInfo(fmt.Sprintf("Uploading %d files for %s (total size: %d bytes)...", len(upload), u, totalSize))
-			   payload := map[string]any{"files": upload}
-			   var buf strings.Builder
-			   json.NewEncoder(&buf).Encode(payload)
-			   url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", b, h, u)
+		// Only scan/include patterns, much faster
+		localFiles := collectLocalPatterns(baseDir, cfg.IncludePatterns)
+		if len(localFiles) == 0 {
+			console.PrintWarn("No files matched for user " + u)
+			continue
+		}
+		cmp := doCompare(b, t, h, u, localFiles)
+		obj, _ := cmp.(map[string]any)
+		missing := toStringSlice(obj["missing"])
+		modified := toStringSlice(obj["modified"])
+		need := map[string]struct{}{}
+		for _, p := range append(missing, modified...) {
+			need[p] = struct{}{}
+		}
+		// Only prepare upload for needed files
+		var upload []storage.FileData
+		for _, f := range gatherUploadPatterns(baseDir, cfg.IncludePatterns) {
+			if _, ok := need[f.Path]; ok {
+				upload = append(upload, f)
+			}
+		}
+		if len(upload) == 0 {
+			console.PrintInfo("nothing to publish for user " + u)
+			continue
+		}
+		var totalSize int64
+		for _, f := range upload {
+			totalSize += int64(len(f.Content))
+		}
+		console.PrintInfo(fmt.Sprintf("Uploading %d files for %s (total size: %d bytes)...", len(upload), u, totalSize))
+		payload := map[string]any{"files": upload}
+		var buf strings.Builder
+		json.NewEncoder(&buf).Encode(payload)
+		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", b, h, u)
 		if *dry {
 			url += "&dry_run=1"
 		}
@@ -673,53 +586,6 @@ func postEmpty(url, token string) any {
 func pretty(v any) {
 	b, _ := json.MarshalIndent(v, "", "  ")
 	fmt.Println(string(b))
-}
-
-// collectLocal builds FileMeta list for compare
-func collectLocal(dir string) []storage.FileMeta {
-	var out []storage.FileMeta
-	dir = filepath.Clean(dir)
-	filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
-			return nil
-		}
-		rel, _ := filepath.Rel(dir, path)
-		sha, _ := fileHash(path)
-		out = append(out, storage.FileMeta{Path: filepath.ToSlash(rel), Size: info.Size(), SHA256: sha})
-		return nil
-	})
-	return out
-}
-
-func gatherUpload(dir string) []storage.FileData {
-	var out []storage.FileData
-	dir = filepath.Clean(dir)
-	filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
-			return nil
-		}
-		rel, _ := filepath.Rel(dir, path)
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		out = append(out, storage.FileData{Path: filepath.ToSlash(rel), Content: b})
-		return nil
-	})
-	return out
-}
-
-func fileHash(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func doCompare(base, token, host, user string, client []storage.FileMeta) any {
