@@ -70,6 +70,7 @@ build_binary:
   image: golang:${GO_VERSION}
   script:
     - *before_go
+    - mkdir -p dist
     - go build -trimpath -ldflags "-s -w" -o dist/dotman ./cmd/dotman
     - test -f dist/dotman || (echo "build failed" && exit 1)
   artifacts:
@@ -96,9 +97,9 @@ coverage_gate:
   needs: [unit_test]
   script:
     - >-
-      set -euo pipefail;
-      grep TOTAL_COVERAGE coverage.txt || { echo "No coverage total found"; exit 1; };
-      PCT=$(grep total: coverage.txt | awk '{print $3}' | sed 's/%//');
+      set -eu;
+      grep 'total:' coverage.txt || { echo "No coverage total found"; exit 1; };
+      PCT=$(awk '/total:/ {print $3}' coverage.txt | sed 's/%//');
       echo "Total coverage: $PCT%";
       THRESH=50;
       if [ "${PCT%.*}" -lt "$THRESH" ]; then echo "Coverage below $THRESH%"; exit 1; fi;
