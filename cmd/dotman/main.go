@@ -317,7 +317,10 @@ func publishCmd(args []string) {
 	h := *host
 	if h == "" {
 		hn, err := os.Hostname()
-		if err != nil { console.PrintFail("could not determine hostname"); return }
+		if err != nil {
+			console.PrintFail("could not determine hostname")
+			return
+		}
 		h = hn
 	}
 	users := []string{}
@@ -405,7 +408,10 @@ func installCmd(args []string) {
 	h := *host
 	if h == "" {
 		hn, err := os.Hostname()
-		if err != nil { console.PrintFail("could not determine hostname"); return }
+		if err != nil {
+			console.PrintFail("could not determine hostname")
+			return
+		}
 		h = hn
 	}
 	users := []string{}
@@ -459,6 +465,7 @@ func installCmd(args []string) {
 		}
 	}
 }
+
 // filterByPatternsMeta filters FileMeta by include_patterns (exact match, top-level only)
 func filterByPatternsMeta(files []storage.FileMeta, patterns []string) []storage.FileMeta {
 	keep := map[string]struct{}{}
