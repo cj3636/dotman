@@ -204,16 +204,23 @@ func publishCmd(args []string) {
 			need[p] = struct{}{}
 		}
 		var upload []storage.FileData
+		var totalFiles int
+		var totalSize int64
 		for _, f := range gatherUpload(baseDir) {
 			if _, ok := need[f.Path]; ok {
 				upload = append(upload, f)
+				size := int64(len(f.Content))
+				totalFiles++
+				totalSize += size
+				console.PrintInfo(fmt.Sprintf("Processing: %s (%d bytes)", f.Path, size))
+				console.PrintInfo(fmt.Sprintf("Running total: %d files, %d bytes", totalFiles, totalSize))
 			}
 		}
 		if len(upload) == 0 {
 			console.PrintInfo("nothing to publish for user " + u)
 			continue
 		}
-		console.PrintInfo(fmt.Sprintf("Uploading %d files for %s...", len(upload), u))
+		console.PrintInfo(fmt.Sprintf("Uploading %d files for %s (total size: %d bytes)...", len(upload), u, totalSize))
 		payload := map[string]any{"files": upload}
 		var buf strings.Builder
 		json.NewEncoder(&buf).Encode(payload)

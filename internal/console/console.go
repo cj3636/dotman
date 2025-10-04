@@ -64,7 +64,7 @@ func writeANSI(w io.Writer, seq string) {
 //
 // Example:
 //
-//	Title([]string{"QSHARE", "Fast. Simple."},
+//	Title([]string{"DOTMAN", "Fast. Simple."},
 //	    Align(AlignCenter, AlignTop),
 //	    TextPadding(5,1),
 //	    BorderFillPad(1),
@@ -161,7 +161,7 @@ func Title(text []string, opts ...TitleOption) {
 
 // --- App constants & types ----------------------------------------------------
 
-const AppProto = "QSHARE://"
+const AppProto = "DOTMAN://"
 
 type Kind int
 
@@ -210,7 +210,7 @@ func WithColorStyle(col *color.Color) Option { return func(c *cfg) { c.style = c
 
 // --- Core formatters ----------------------------------------------------------
 
-// Print prints a custom message without the QSHARE proto prefix,
+// Print prints a custom message without the DOTMAN proto prefix,
 // but still allows color/formatting and custom writers.
 // Usage:
 //
@@ -220,7 +220,7 @@ func Print(format string, args ...any) {
 	basePrint(false, format, args...)
 }
 
-// Out prints a message with the QSHARE proto prefix by default.
+// Out prints a message with the DOTMAN proto prefix by default.
 // Override prefix with WithPrefix("") or another string if needed.
 // Usage:
 //
@@ -231,7 +231,7 @@ func Out(format string, args ...any) {
 }
 
 // Status prints a standardized status line with default styling for the Kind,
-// plus the QSHARE proto prefix and a bracketed tag (e.g. [INFO]).
+// plus the DOTMAN proto prefix and a bracketed tag (e.g. [INFO]).
 // Usage:
 //
 //	Status(Info, "listening on %s", addr)
@@ -242,7 +242,7 @@ func Status(k Kind, format string, args ...any) {
 	if !ok {
 		meta = kinds[Generic]
 	}
-	// Build: QSHARE://[TAG] message
+	// Build: DOTMAN://[TAG] message
 	prefix := AppProto
 	tag := meta.Tag
 	msg := fmt.Sprintf(format, args...)
