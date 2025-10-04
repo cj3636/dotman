@@ -9,7 +9,7 @@ set -euo pipefail
 export DOTMAN_PORT=${DOTMAN_PORT:-8787}
 export DOTMAN_DATA_DIR=${DOTMAN_DATA_DIR:-./data}
 export DOTMAN_USERS=${DOTMAN_USERS:-root,cjserver}
-export DOTMAN_INCLUDE=${DOTMAN_INCLUDE:-.zshrc,.nanorc,.zprofile,.zlogin,.zlogout,.oh-my-zsh}
+export DOTMAN_INCLUDE=${DOTMAN_INCLUDE:-bash_aliases,.bashrc,.dircolors,.gitconfig,.nano,.nanorc,.oh-my-zsh,.profile,.selected_editor,.zshrc,.zprofile,.zlogin,.zlogout}
 # Provide a strong random token in production:
 export DOTMAN_TOKEN=${DOTMAN_TOKEN:-CHANGE_ME_TOKEN}
 export DOTMAN_BACKUP_INTERVAL=${DOTMAN_BACKUP_INTERVAL:-6h}
