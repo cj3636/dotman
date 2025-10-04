@@ -112,11 +112,16 @@ func (s *Store) ListHosts() ([]string, error) {
 // ListUsers returns discovered users for a host.
 func (s *Store) ListUsers(host string) ([]string, error) {
 	base := s.HostDir(host)
-	var users []string
+	users := []string{}
 	if info, err := os.Stat(filepath.Join(base, "root")); err == nil && info.IsDir() {
 		users = append(users, "root")
 	}
 	home := filepath.Join(base, "home")
+	if _, err := os.Stat(home); errors.Is(err, os.ErrNotExist) {
+		// no home directory yet; return any collected users (possibly just root)
+		sort.Strings(users)
+		return users, nil
+	}
 	_ = filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
