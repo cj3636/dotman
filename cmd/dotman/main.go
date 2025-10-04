@@ -24,127 +24,6 @@ import (
 
 const defaultBase = "http://localhost:8787"
 
-func main() {
-	if len(os.Args) < 2 {
-		usage()
-		return
-	}
-	cmd := os.Args[1]
-	switch cmd {
-	case "serve":
-		serveCmd(os.Args[2:])
-	case "status":
-		statusCmd(os.Args[2:])
-	case "list":
-		listCmd(os.Args[2:])
-	case "compare":
-		compareCmd(os.Args[2:])
-	case "upload":
-		uploadCmd(os.Args[2:])
-	case "download":
-		downloadCmd(os.Args[2:])
-	case "publish":
-		publishCmd(os.Args[2:])
-	case "install":
-		installCmd(os.Args[2:])
-	case "backup":
-		backupCmd(os.Args[2:])
-	case "restore":
-		restoreCmd(os.Args[2:])
-	case "delete":
-		deleteCmd(os.Args[2:])
-	case "purge-all":
-		purgeAllCmd(os.Args[2:])
-	case "local-backup":
-		localBackupCmd(os.Args[2:])
-	case "local-restore":
-		localRestoreCmd(os.Args[2:])
-	case "login":
-		loginCmd(os.Args[2:])
-	case "logout":
-		logoutCmd(os.Args[2:])
-	case "auth-info":
-		authInfoCmd()
-	default:
-		usage()
-	}
-}
-
-func usage() {
-	console.Print("dotman minimal utility")
-	fmt.Println(`Commands:
-  serve -start server
-  login  -base <url> -token <token> (stores credentials)
-  logout (clears stored credentials)
-  auth-info (print stored credentials summary)
-  status                          (server status / health / summary)
-  list -host <h> [-user <u>]
-  compare -host <h> -user <u> -dir <localDir>
-  upload -host <h> -user <u> -dir <localDir> [-dry-run]
-  download -host <h> -user <u> -dir <localDir>
-  publish -host <h> -user <u> -dir <localDir> [-dry-run]
-  install -host <h> -user <u> -dir <localDir> [-dry-run]
-  backup -host <h>
-  restore -host <h> -name <backup>
-  delete -host <h> [-rel path] [--purge] [-dry-run]
-  purge-all (requires confirmation flag)
-  local-backup -dir <d> [-out backups] [-name custom] [--no-compress]
-  local-restore -file <backup.tar[.gz]> -dir <targetDir>`)
-}
-
-// ------------------- Auth Persistence ---------------------------------------
-
-type clientAuth struct {
-	BaseURL string    `json:"base"`
-	Token   string    `json:"token"`
-	SavedAt time.Time `json:"saved_at"`
-}
-
-func authFilePath() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	p := filepath.Join(dir, "dotman")
-	if err := os.MkdirAll(p, 0o755); err != nil {
-		return "", err
-	}
-	return filepath.Join(p, "auth.json"), nil
-}
-
-func loadAuth() (*clientAuth, error) {
-	p, err := authFilePath()
-	if err != nil {
-		return nil, err
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return nil, err
-	}
-	var a clientAuth
-	if err := json.Unmarshal(b, &a); err != nil {
-		return nil, err
-	}
-	return &a, nil
-}
-
-func saveAuth(a clientAuth) error {
-	p, err := authFilePath()
-	if err != nil {
-		return err
-	}
-	b, _ := json.MarshalIndent(a, "", "  ")
-	return os.WriteFile(p, b, 0o600)
-}
-
-func deleteAuth() error {
-	p, err := authFilePath()
-	if err != nil {
-		return err
-	}
-	return os.Remove(p)
-}
-
 // resolveBaseToken chooses (precedence): explicit flag/env > stored creds > defaultBase
 func resolveBaseToken(baseFlag, tokenFlag string) (string, string) {
 	base := baseFlag
@@ -164,40 +43,6 @@ func resolveBaseToken(baseFlag, tokenFlag string) (string, string) {
 		}
 	}
 	return base, tok
-}
-
-// ------------------- Serve --------------------------------------------------
-func serveCmd(args []string) {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	configPath := fs.String("config", "dotman.json", "config file path")
-	port := fs.Int("port", 0, "override port")
-	dataDir := fs.String("data", "", "data directory")
-	fs.Parse(args)
-	cfg := loadConfig(*configPath)
-	if *port != 0 {
-		cfg.Port = *port
-	}
-	if *dataDir != "" {
-		cfg.DataDir = *dataDir
-	}
-	if cfg.Token == "" {
-		console.PrintWarn("server starting without auth token")
-	}
-	api := server.New(cfg)
-	if err := api.Start(); err != nil {
-		console.PrintFail(err.Error())
-	}
-}
-
-// ------------------- Status -------------------------------------------------
-func statusCmd(args []string) {
-	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	base := fs.String("base", defaultBase, "server base URL")
-	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
-	fs.Parse(args)
-	b, t := resolveBaseToken(*base, *token)
-	res := getJSON(fmt.Sprintf("%s/api/status", b), t)
-	pretty(res)
 }
 
 // ------------------- List ---------------------------------------------------
@@ -992,4 +837,101 @@ func authInfoCmd() {
 // simple local publish/install pseudo-commands could be added here
 // but minimal viable features implemented per request.
 
-// Additional future ideas: encryption at rest, streaming tar downloads, partial file diffs.
+// ------------------- Main Entrypoint ---------------------------------------
+func main() {
+	usage := func() {
+		fmt.Println("DotMan: dotfile manager and server")
+		fmt.Println("Usage: dotman <command> [options]")
+		fmt.Println("Commands:")
+		fmt.Println("  serve           Start the DotMan server")
+		fmt.Println("  list            List hosts/users/files")
+		fmt.Println("  compare         Compare local files to server")
+		fmt.Println("  upload          Upload files to server")
+		fmt.Println("  publish         Smart upload (only changed/missing)")
+		fmt.Println("  install         Smart download (install dotfiles)")
+		fmt.Println("  download        Download all files for a user")
+		fmt.Println("  backup          Trigger server backup")
+		fmt.Println("  restore         Restore server backup")
+		fmt.Println("  delete          Delete file or purge host")
+		fmt.Println("  purge-all       Purge all server data (danger!)")
+		fmt.Println("  local-backup    Create local tar(.gz) backup")
+		fmt.Println("  local-restore   Restore from local backup")
+		fmt.Println("  login           Store server credentials")
+		fmt.Println("  logout          Remove stored credentials")
+		fmt.Println("  auth-info       Show stored credentials")
+		fmt.Println("  help            Show this help message")
+		fmt.Println("  status          Query server status")
+		fmt.Println("  (any command) -h or --help for details")
+	}
+
+	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "--help" || os.Args[1] == "-h" {
+		usage()
+		os.Exit(0)
+	}
+	cmd := os.Args[1]
+	args := os.Args[2:]
+	switch cmd {
+	case "serve":
+		serveCmd(args)
+	case "list":
+		listCmd(args)
+	case "compare":
+		compareCmd(args)
+	case "upload":
+		uploadCmd(args)
+	case "publish":
+		publishCmd(args)
+	case "install":
+		installCmd(args)
+	case "download":
+		downloadCmd(args)
+	case "backup":
+		backupCmd(args)
+	case "restore":
+		restoreCmd(args)
+	case "delete":
+		deleteCmd(args)
+	case "purge-all":
+		purgeAllCmd(args)
+	case "local-backup":
+		localBackupCmd(args)
+	case "local-restore":
+		localRestoreCmd(args)
+	case "login":
+		loginCmd(args)
+	case "logout":
+		logoutCmd(args)
+	case "auth-info":
+		authInfoCmd()
+	case "status":
+		statusCmd(args)
+	default:
+		fmt.Printf("Unknown command: %s\n\n", cmd)
+		usage()
+		os.Exit(1)
+	}
+}
+
+// serveCmd starts the DotMan server
+func serveCmd(args []string) {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	configPath := fs.String("config", "dotman.json", "config file path")
+	fs.Parse(args)
+	cfg := loadConfig(*configPath)
+	api := server.New(cfg)
+	if err := api.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// statusCmd queries the server status endpoint
+func statusCmd(args []string) {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	base := fs.String("base", defaultBase, "server base URL")
+	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
+	fs.Parse(args)
+	b, t := resolveBaseToken(*base, *token)
+	res := getJSON(b+"/api/status", t)
+	pretty(res)
+}
