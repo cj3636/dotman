@@ -39,13 +39,14 @@ lint:
 unit_test:
   stage: test
   image: golang:${GO_VERSION}
+  coverage: '/total:\s*\(statements\)\s*[0-9]+\.[0-9]+%/'
   script:
     - *before_go
     - go test ./... -coverprofile=${COVER_PROFILE} -covermode=atomic
     - go tool cover -func=${COVER_PROFILE} | tee coverage.txt
     - awk '/total:/ {print "TOTAL_COVERAGE=" $3}' coverage.txt >> coverage.env
   artifacts:
-    when: always
+    when: on_success
     paths:
       - ${COVER_PROFILE}
       - coverage.txt
@@ -61,7 +62,7 @@ fuzz_extract_tar:
     - go test ./cmd/dotman -run=^$ -fuzz=FuzzExtractTar -fuzztime=30s || true
   allow_failure: true
   artifacts:
-    when: always
+    when: on_success
     paths:
       - testdata/fuzz
 
