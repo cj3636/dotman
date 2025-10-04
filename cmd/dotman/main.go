@@ -263,17 +263,21 @@ func uploadCmd(args []string) {
 	fs := flag.NewFlagSet("upload", flag.ExitOnError)
 	host := fs.String("host", "", "hostname")
 	user := fs.String("user", "", "username")
-	dir := fs.String("dir", "", "local directory")
+	dir := fs.String("dir", "", "local directory (required)")
 	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	dry := fs.Bool("dry-run", false, "dry run")
 	fs.Parse(args)
 	b, t := resolveBaseToken(*base, *token)
 	if *host == "" || *user == "" || *dir == "" {
-		console.PrintFail("missing flags")
+		console.PrintFail("missing flags: -host, -user, and -dir are required for upload")
 		return
 	}
 	files := gatherUpload(*dir)
+	if len(files) == 0 {
+		console.PrintWarn("no files found in directory: " + *dir)
+		return
+	}
 	payload := map[string]any{"files": files}
 	var buf strings.Builder
 	json.NewEncoder(&buf).Encode(payload)
@@ -300,117 +304,175 @@ func uploadCmd(args []string) {
 // ------------------- Publish (smart upload) ---------------------------------
 func publishCmd(args []string) {
 	fs := flag.NewFlagSet("publish", flag.ExitOnError)
-	host := fs.String("host", "", "hostname")
-	user := fs.String("user", "", "username")
-	dir := fs.String("dir", "", "local directory")
+	host := fs.String("host", "", "hostname (default: current host)")
+	user := fs.String("user", "", "username (default: all config users)")
+	dir := fs.String("dir", "", "local directory (default: /root or /home/<user>)")
 	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	dry := fs.Bool("dry-run", false, "dry run")
+	all := fs.Bool("all", false, "upload all files, not just include_patterns")
 	fs.Parse(args)
 	b, t := resolveBaseToken(*base, *token)
-	if *host == "" || *user == "" || *dir == "" {
-		console.PrintFail("missing flags")
-		return
+	cfg := loadConfig("dotman.json")
+	h := *host
+	if h == "" {
+		hn, err := os.Hostname()
+		if err != nil { console.PrintFail("could not determine hostname"); return }
+		h = hn
 	}
-	clientFiles := collectLocal(*dir)
-	// compare
-	cmp := doCompare(b, t, *host, *user, clientFiles)
-	obj, _ := cmp.(map[string]any)
-	missing := toStringSlice(obj["missing"])
-	modified := toStringSlice(obj["modified"])
-	need := map[string]struct{}{}
-	for _, p := range append(missing, modified...) {
-		need[p] = struct{}{}
+	users := []string{}
+	if *user != "" {
+		users = []string{*user}
+	} else {
+		users = cfg.HostUsers
 	}
-	var upload []storage.FileData
-	for _, f := range gatherUpload(*dir) {
-		if _, ok := need[f.Path]; ok {
-			upload = append(upload, f)
+	for _, u := range users {
+		var baseDir string
+		if *dir != "" {
+			baseDir = *dir
+		} else if u == "root" {
+			baseDir = "/root"
+		} else {
+			baseDir = filepath.Join("/home", u)
 		}
+		console.PrintInfo(fmt.Sprintf("Publishing for user %s from %s", u, baseDir))
+		localFiles := collectLocal(baseDir)
+		var filtered []storage.FileMeta
+		if *all {
+			filtered = localFiles
+		} else {
+			filtered = filterByPatternsMeta(localFiles, cfg.IncludePatterns)
+		}
+		if len(filtered) == 0 {
+			console.PrintWarn("No files matched for user " + u)
+			continue
+		}
+		cmp := doCompare(b, t, h, u, filtered)
+		obj, _ := cmp.(map[string]any)
+		missing := toStringSlice(obj["missing"])
+		modified := toStringSlice(obj["modified"])
+		need := map[string]struct{}{}
+		for _, p := range append(missing, modified...) {
+			need[p] = struct{}{}
+		}
+		var upload []storage.FileData
+		for _, f := range gatherUpload(baseDir) {
+			if _, ok := need[f.Path]; ok {
+				upload = append(upload, f)
+			}
+		}
+		if len(upload) == 0 {
+			console.PrintInfo("nothing to publish for user " + u)
+			continue
+		}
+		console.PrintInfo(fmt.Sprintf("Uploading %d files for %s...", len(upload), u))
+		payload := map[string]any{"files": upload}
+		var buf strings.Builder
+		json.NewEncoder(&buf).Encode(payload)
+		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", b, h, u)
+		if *dry {
+			url += "&dry_run=1"
+		}
+		req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
+		if t != "" {
+			req.Header.Set("X-Token", t)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			console.PrintFail(err.Error())
+			continue
+		}
+		defer resp.Body.Close()
+		var out any
+		json.NewDecoder(resp.Body).Decode(&out)
+		pretty(out)
 	}
-	if len(upload) == 0 {
-		console.PrintInfo("nothing to publish")
-		return
-	}
-	payload := map[string]any{"files": upload}
-	var buf strings.Builder
-	json.NewEncoder(&buf).Encode(payload)
-	url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files?upload=1", b, *host, *user)
-	if *dry {
-		url += "&dry_run=1"
-	}
-	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(buf.String()))
-	if t != "" {
-		req.Header.Set("X-Token", t)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		console.PrintFail(err.Error())
-		return
-	}
-	defer resp.Body.Close()
-	var out any
-	json.NewDecoder(resp.Body).Decode(&out)
-	pretty(out)
 }
 
 // ------------------- Install (smart download) -------------------------------
 func installCmd(args []string) {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
-	host := fs.String("host", "", "hostname")
-	user := fs.String("user", "", "username")
-	dir := fs.String("dir", "", "local directory")
+	host := fs.String("host", "", "hostname (default: current host)")
+	user := fs.String("user", "", "username (default: all config users)")
+	dir := fs.String("dir", "", "local directory (default: /root or /home/<user>)")
 	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	dry := fs.Bool("dry-run", false, "dry run (show plan only)")
 	fs.Parse(args)
 	b, t := resolveBaseToken(*base, *token)
-	if *host == "" || *user == "" || *dir == "" {
-		console.PrintFail("missing flags")
-		return
+	cfg := loadConfig("dotman.json")
+	h := *host
+	if h == "" {
+		hn, err := os.Hostname()
+		if err != nil { console.PrintFail("could not determine hostname"); return }
+		h = hn
 	}
-	local := collectLocal(*dir)
-	localMap := map[string]string{}
-	for _, f := range local {
-		localMap[f.Path] = f.SHA256
+	users := []string{}
+	if *user != "" {
+		users = []string{*user}
+	} else {
+		users = cfg.HostUsers
 	}
-	meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", b, *host, *user), t)
-	m := meta.(map[string]any)
-	arr, _ := m["files"].([]any)
-	var toDownload []map[string]string
-	for _, it := range arr {
-		fo := it.(map[string]any)
-		path := fo["path"].(string)
-		sha := fo["sha256"].(string)
-		if lsha, ok := localMap[path]; ok && lsha == sha {
+	for _, u := range users {
+		var baseDir string
+		if *dir != "" {
+			baseDir = *dir
+		} else if u == "root" {
+			baseDir = "/root"
+		} else {
+			baseDir = filepath.Join("/home", u)
+		}
+		console.PrintInfo(fmt.Sprintf("Installing for user %s to %s", u, baseDir))
+		meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", b, h, u), t)
+		m := meta.(map[string]any)
+		arr, _ := m["files"].([]any)
+		var toDownload []map[string]string
+		for _, it := range arr {
+			fo := it.(map[string]any)
+			path := fo["path"].(string)
+			sha := fo["sha256"].(string)
+			toDownload = append(toDownload, map[string]string{"path": path, "sha256": sha})
+		}
+		if *dry {
+			pretty(map[string]any{"dry_run": true, "will_download": toDownload, "count": len(toDownload)})
 			continue
 		}
-		toDownload = append(toDownload, map[string]string{"path": path, "sha256": sha})
-	}
-	if *dry {
-		pretty(map[string]any{"dry_run": true, "will_download": toDownload, "count": len(toDownload)})
-		return
-	}
-	for _, item := range toDownload {
-		path := item["path"]
-		url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files/%s", b, *host, *user, path)
-		req, _ := http.NewRequest(http.MethodGet, url, nil)
-		if t != "" {
-			req.Header.Set("X-Token", t)
+		for _, item := range toDownload {
+			path := item["path"]
+			url := fmt.Sprintf("%s/api/hosts/%s/users/%s/files/%s", b, h, u, path)
+			req, _ := http.NewRequest(http.MethodGet, url, nil)
+			if t != "" {
+				req.Header.Set("X-Token", t)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				console.PrintWarn(err.Error())
+				continue
+			}
+			bts, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			localPath := filepath.Join(baseDir, path)
+			os.MkdirAll(filepath.Dir(localPath), 0o755)
+			os.WriteFile(localPath, bts, 0o600)
+			console.PrintOK("installed " + path)
 		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			console.PrintWarn(err.Error())
-			continue
-		}
-		bts, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		localPath := filepath.Join(*dir, path)
-		os.MkdirAll(filepath.Dir(localPath), 0o755)
-		os.WriteFile(localPath, bts, 0o600)
-		console.PrintOK("installed " + path)
 	}
+}
+// filterByPatternsMeta filters FileMeta by include_patterns (exact match, top-level only)
+func filterByPatternsMeta(files []storage.FileMeta, patterns []string) []storage.FileMeta {
+	keep := map[string]struct{}{}
+	for _, p := range patterns {
+		keep[p] = struct{}{}
+	}
+	var out []storage.FileMeta
+	for _, f := range files {
+		// only match top-level files/dirs
+		if _, ok := keep[strings.SplitN(f.Path, "/", 2)[0]]; ok {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // ------------------- Download ----------------------------------------------
@@ -418,19 +480,23 @@ func downloadCmd(args []string) {
 	fs := flag.NewFlagSet("download", flag.ExitOnError)
 	host := fs.String("host", "", "hostname")
 	user := fs.String("user", "", "username")
-	dir := fs.String("dir", "", "local dir to save")
+	dir := fs.String("dir", "", "local dir to save (required)")
 	base := fs.String("base", defaultBase, "base url")
 	token := fs.String("token", os.Getenv("DOTMAN_TOKEN"), "token")
 	fs.Parse(args)
 	b, t := resolveBaseToken(*base, *token)
 	if *host == "" || *user == "" || *dir == "" {
-		console.PrintFail("missing flags")
+		console.PrintFail("missing flags: -host, -user, and -dir are required for download")
 		return
 	}
 	// list remote files then download sequentially
 	meta := getJSON(fmt.Sprintf("%s/api/hosts/%s/users/%s", b, *host, *user), t)
 	m := meta.(map[string]any)
 	arr, _ := m["files"].([]any)
+	if len(arr) == 0 {
+		console.PrintWarn("no files found for user: " + *user)
+		return
+	}
 	for _, it := range arr {
 		obj := it.(map[string]any)
 		path := obj["path"].(string)
