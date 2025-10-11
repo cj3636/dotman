@@ -5,13 +5,6 @@ stages:
   - build
   - release
 
-variables:
-  GO_VERSION: "1.24"
-  CGO_ENABLED: "0"
-  GOPROXY: "https://proxy.golang.org,direct"
-  # Where we'll store coverage profile
-  COVER_PROFILE: coverage.out
-
 # Cache Go module downloads & build cache
 cache:
   key: ${CI_COMMIT_REF_SLUG}
@@ -36,14 +29,16 @@ lint:
     - go build ./...
   allow_failure: false
 
+
 unit_test:
   stage: test
-  image: golang:${GO_VERSION}
+  image: registry.tyss.io/cj3636/ci-images/go1.24:latest
   coverage: '/total:\s*\(statements\)\s*[0-9]+\.[0-9]+%/'
   script:
     - *before_go
     - go test ./... -coverprofile=${COVER_PROFILE} -covermode=atomic
     - go tool cover -func=${COVER_PROFILE} | tee coverage.txt
+    - go tool cover -html=${COVER_PROFILE} -o coverage.html
     - awk '/total:/ {print "TOTAL_COVERAGE=" $3}' coverage.txt >> coverage.env
   artifacts:
     when: on_success
@@ -51,6 +46,7 @@ unit_test:
       - ${COVER_PROFILE}
       - coverage.txt
       - coverage.env
+      - coverage.html
 
 # Simple fuzz stage (time-boxed) for extractTar fuzz test.
 fuzz_extract_tar:
