@@ -5,6 +5,10 @@ stages:
   - build
   - release
 
+variables:
+  CGO_ENABLED: "0"
+  GOFLAGS: "-buildvcs=false"
+
 # Cache Go module downloads & build cache
 cache:
   key: ${CI_COMMIT_REF_SLUG}
