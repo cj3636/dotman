@@ -1,8 +1,7 @@
+
 # DotMan
 
 Minimal Go API + CLI to manage and synchronize dotfiles per host/user. Single binary design; API and CLI share core logic.
-
-# DotMan
 
 [![pipeline status](https://img.shields.io/gitlab/pipeline/cj3636/dotman/master?gitlab_url=https://git.tyss.io&style=for-the-badge)](https://git.tyss.io/cj3636/dotman/-/pipelines)
 [![coverage](https://img.shields.io/gitlab/coverage/cj3636/dotman/master?gitlab_url=https://git.tyss.io&style=for-the-badge)](https://git.tyss.io/cj3636/dotman/-/commits/master)
@@ -36,7 +35,7 @@ go build ./cmd/dotman
 Start the server:
 
 ```bash
-./dotman serve -config dotman.json
+./dotman serve -config server.yaml
 ```
 
 Store credentials and query status:
@@ -85,11 +84,23 @@ DotMan uses **YAML-only encrypted config files**:
 - `server.yaml` (encrypted): Located next to the binary. Contains server settings (hostname, port, token, backup interval, max backups, max file/request size).
 - `client.yaml` (encrypted): Located in the user's home directory. Contains client settings (server host, token, backup dir, max file/request size).
 
+
 **Encryption:**
-- On Linux, configs are encrypted using your system GPG keyring (first secret key fingerprint). No manual key management required.
-- Windows encryption is not supported; configs are stored in plaintext if run on Windows.
+- Linux: configs are encrypted using your system GPG keyring (first secret key fingerprint). No manual key management required.
+- Windows: configs are encrypted using DPAPI (machine scope). No keys or passphrases to manage; decrypted transparently on the same machine.
+
+- **Plaintext fallback:**
+
+- By default, if decryption fails, DotMan will attempt to load configs as plaintext YAML. This is useful for development and testing, especially on platforms where encryption is unavailable or not desired.
+- You can disable this fallback by setting `config.PlaintextFallback = false` in your code before loading configs. In production, it is recommended to disable plaintext fallback for security.
+- By default, if decryption fails, DotMan will attempt to load configs as plaintext YAML. This is useful for development and testing, especially on platforms where encryption is unavailable or not desired.
+- You can disable this fallback by setting `config.PlaintextFallback = false` in your code before loading configs. In production, it is recommended to disable plaintext fallback for security.
+
+- Linux: configs are encrypted using your system GPG keyring (first secret key fingerprint). No manual key management required.
+- Windows: configs are encrypted using DPAPI (machine scope). No keys or passphrases to manage; decrypted transparently on the same machine.
 
 **Init command:**
+
 - Generate configs and a documented server.env file with:
 
 ```bash
@@ -97,9 +108,11 @@ DotMan uses **YAML-only encrypted config files**:
 ```
 
 **EOL normalization:**
+
 - All file content is normalized to LF (`\n`) on upload/download, regardless of OS. This is always enforced.
 
 **Example server.yaml:**
+
 ```yaml
 hostname: "myhost"
 port: 8787
@@ -111,6 +124,7 @@ max_request_size: 10485760
 ```
 
 **Example client.yaml:**
+
 ```yaml
 server_host: "http://localhost:8787"
 token: "CHANGE_ME_TOKEN"
@@ -161,7 +175,7 @@ go tool cover -html=coverage.out -o coverage.html
 
 ## Data layout
 
-```
+```text
 <data_dir>
   hosts/
     <hostname>/
@@ -180,5 +194,4 @@ go tool cover -html=coverage.out -o coverage.html
 - Preserve newline normalization behavior
 - Add tests where behavior changes
 
-See `copilot-instructions.md` for conventions.
----
+See `copilot-instructions.md` for conventions

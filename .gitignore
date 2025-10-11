@@ -21,6 +21,14 @@ coverage.html
 dotman-local-backups/
 dotman-local-pre/
 
+# Config Files
+config.yaml
+config.yml
+server.yaml
+server.yml
+client.yaml
+client.yml
+
 # Archives
 *.tar
 *.tar.gz

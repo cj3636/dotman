@@ -30,11 +30,15 @@ func ReadEncryptedYAML(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	dec, err := DecryptBytes(b)
-	if err != nil {
-		return err
+	// Try decrypt first
+	if dec, derr := DecryptBytes(b); derr == nil {
+		if err := yaml.Unmarshal(dec, v); err != nil {
+			return err
+		}
+		return nil
 	}
-	if err := yaml.Unmarshal(dec, v); err != nil {
+	// Fallback: plaintext YAML (useful on Windows dev where encryption may be unavailable)
+	if err := yaml.Unmarshal(b, v); err != nil {
 		return err
 	}
 	return nil

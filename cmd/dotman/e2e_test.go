@@ -71,21 +71,14 @@ func TestCLIEndToEnd(t *testing.T) {
 
 	// Isolated config/auth/data dirs
 	tempHome := t.TempDir()
-	dataDir := filepath.Join(tempHome, "data")
+	// dataDir no longer used with plaintext YAML server config
 	port := freePort(t)
 	portStr := fmt.Sprint(port)
 
-	// Create config file
-	cfgPath := filepath.Join(tempHome, "dotman.json")
-	cfg := map[string]any{
-		"data_dir":        dataDir,
-		"port":            port,
-		"host_users":      []string{"root"},
-		"backup_interval": 3600000000000, // 1h
-		"token":           "e2e-token",
-	}
-	b, _ := json.Marshal(cfg)
-	if err := os.WriteFile(cfgPath, b, 0o600); err != nil {
+	// Create server.yaml (plaintext YAML; loader will accept plaintext if decryption isn't available)
+	cfgPath := filepath.Join(tempHome, "server.yaml")
+	yaml := []byte(fmt.Sprintf("hostname: \"%s\"\nport: %d\ntoken: \"%s\"\nbackup_interval: \"1h\"\nmax_backups: 5\nmax_file_size: %d\nmax_request_size: %d\n", "localhost", port, "e2e-token", 2*1024*1024, 10*1024*1024))
+	if err := os.WriteFile(cfgPath, yaml, 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
 

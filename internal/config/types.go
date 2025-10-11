@@ -33,7 +33,7 @@ func DefaultServer() ServerConfig {
 	return ServerConfig{
 		Hostname:       "localhost",
 		Port:           8787,
-		Token:          "CHANGE_ME_TOKEN",
+		Token:          "",
 		BackupInterval: "6h",
 		MaxBackups:     5,
 		MaxFileSize:    2 * 1024 * 1024,
