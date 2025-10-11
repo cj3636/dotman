@@ -44,7 +44,7 @@ func encryptBytesLinux(plain []byte) ([]byte, error) {
 }
 
 func decryptBytesLinux(cipher []byte) ([]byte, error) {
-	dec := exec.Command("gpg", "--batch", "--yes", "--decrypt")
+	dec := exec.Command("gpg", "--batch", "--yes", "--quiet", "--status-fd=2", "--decrypt")
 	dec.Stdin = bytes.NewReader(cipher)
 	var buf bytes.Buffer
 	dec.Stdout = &buf
