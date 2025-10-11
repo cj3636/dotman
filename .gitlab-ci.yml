@@ -49,15 +49,15 @@ unit_test:
       if [ "$(go env GOOS)" = "linux" ]; then
         export GNUPGHOME="$(mktemp -d)"
         cat > keygen <<'EOF'
-        %no-protection
-        Key-Type: default
-        Key-Length: 2048
-        Subkey-Type: default
-        Name-Real: DotManTest
-        Name-Email: dotman-test-ci@localhost
-        Expire-Date: 1d
-        %commit
-        EOF
+%no-protection
+Key-Type: default
+Key-Length: 2048
+Subkey-Type: default
+Name-Real: DotManTest
+Name-Email: dotman-test-ci@localhost
+Expire-Date: 1d
+%commit
+EOF
         gpg --batch --gen-key keygen
         rm -f keygen
       fi
