@@ -65,6 +65,42 @@ func TestAuthEnforced(t *testing.T) {
 	}
 }
 
+func TestUploadDryRun(t *testing.T) {
+	te := newAPI(t, false)
+	base := te.Srv.URL
+	body := map[string]any{"files": []storage.FileData{{Path: "a.txt", Content: []byte("X\r\nY")}}}
+	code, out := doJSON(t, http.MethodPost, base+"/api/hosts/h/users/root/files?upload=1&dry_run=1", "", body)
+	if code != 200 {
+		t.Fatalf("dry-run upload failed: %v", out)
+	}
+	if v, ok := out["dry_run"].(bool); !ok || !v {
+		t.Fatalf("expected dry_run=true got %v", out["dry_run"])
+	}
+	// ensure nothing persisted
+	files, err := te.API.Store.ListFiles("h", "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("expected 0 files after dry run, got %d", len(files))
+	}
+}
+
+func TestStatusFields(t *testing.T) {
+	te := newAPI(t, false)
+	code, out := doJSON(t, http.MethodGet, te.Srv.URL+"/api/status", "", nil)
+	if code != 200 {
+		t.Fatalf("status failed: %v", out)
+	}
+	cfg, _ := out["config"].(map[string]any)
+	if cfg == nil || cfg["newline_normalize"] != true {
+		t.Fatalf("status config missing newline_normalize=true: %v", cfg)
+	}
+	if _, ok := cfg["backup_interval_seconds"]; !ok {
+		t.Fatalf("status missing backup_interval_seconds")
+	}
+}
+
 func TestUploadListDownloadCompareDeleteBackupRestorePurge(t *testing.T) {
 	te := newAPI(t, false)
 	base := te.Srv.URL
