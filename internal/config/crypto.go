@@ -44,15 +44,16 @@ func encryptBytesLinux(plain []byte) ([]byte, error) {
 }
 
 func decryptBytesLinux(cipher []byte) ([]byte, error) {
-	dec := exec.Command("gpg", "--batch", "--yes", "--quiet", "--status-fd=2", "--decrypt")
+	dec := exec.Command("gpg", "--batch", "--yes", "--quiet", "--no-tty", "--status-fd=2", "--decrypt")
 	dec.Stdin = bytes.NewReader(cipher)
-	var buf bytes.Buffer
-	dec.Stdout = &buf
-	dec.Stderr = &buf
+	var outBuf bytes.Buffer
+	var errBuf bytes.Buffer
+	dec.Stdout = &outBuf
+	dec.Stderr = &errBuf
 	if err := dec.Run(); err != nil {
-		return nil, errors.New("gpg decrypt failed: " + buf.String())
+		return nil, errors.New("gpg decrypt failed: " + errBuf.String())
 	}
-	return buf.Bytes(), nil
+	return outBuf.Bytes(), nil
 }
 
 // EncryptBytes encrypts based on OS.
