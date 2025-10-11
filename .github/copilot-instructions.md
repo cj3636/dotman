@@ -10,7 +10,6 @@ Keep instructions succinct—refer to `README.md` for full feature details.
 
 DotMan has 2 primary features:
 
-
 DotMan is a self-hosted dotfiles manager with:
 
 - Built-in backup and restore functionality
@@ -18,7 +17,6 @@ DotMan is a self-hosted dotfiles manager with:
 - Configuration via JSON file (preferred over env vars)
 - **Minimalism**: Keep dependencies small; prefer stdlib where possible.
 - **Portability**: No OS-specific hacks; ensure Linux/macOS/Windows compatibility.
-
 
   - Root Go module.
   - `cmd/dotman/` → CLI entrypoint.
