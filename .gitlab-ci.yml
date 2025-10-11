@@ -9,6 +9,7 @@ variables:
   CGO_ENABLED: "0"
   GOFLAGS: "-buildvcs=false"
   COVER_PROFILE: coverage.out
+  GOPROXY: "https://proxy.golang.org,direct"
 
 # Cache Go module files (and caches if available in the runner env)
 cache:
@@ -24,6 +25,8 @@ cache:
 .before_go: &before_go |
   echo "Using Go $(go version)";
   go env -w CGO_ENABLED=${CGO_ENABLED};
+  go env -w GOPROXY=${GOPROXY};
+  go mod tidy;
   go mod download;
 
 lint:
