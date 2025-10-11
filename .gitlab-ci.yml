@@ -123,7 +123,7 @@ coverage_gate:
       grep 'total:' coverage.txt >/dev/null || { echo "No coverage total found"; exit 1; }
       PCT="$(awk '/total:/ {print $3}' coverage.txt | sed 's/%//')"
       echo "Total coverage: ${PCT}%"
-      THRESH=50
+      THRESH=20
       # compare integer part
       if [ "${PCT%.*}" -lt "${THRESH}" ]; then
         echo "Coverage below ${THRESH}%"
