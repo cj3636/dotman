@@ -34,12 +34,30 @@ lint:
   allow_failure: false
 
 
+
 unit_test:
   stage: test
   image: registry.tyss.io/cj3636/ci-images/go1.24:latest
   coverage: '/total:\s*\(statements\)\s*[0-9]+\.[0-9]+%/'
   script:
     - *before_go
+    # Generate a temporary GPG test key for encryption tests
+    - |
+      if [ "$(go env GOOS)" = "linux" ]; then
+        export GNUPGHOME=$(mktemp -d)
+        cat >keygen <<EOF
+        %no-protection
+        Key-Type: default
+        Key-Length: 2048
+        Subkey-Type: default
+        Name-Real: DotManTest
+        Name-Email: dotman-test-ci@localhost
+        Expire-Date: 1d
+        %commit
+        EOF
+        gpg --batch --gen-key keygen
+        rm keygen
+      fi
     - go test ./... -coverprofile=${COVER_PROFILE} -covermode=atomic
     - go tool cover -func=${COVER_PROFILE} | tee coverage.txt
     - go tool cover -html=${COVER_PROFILE} -o coverage.html
