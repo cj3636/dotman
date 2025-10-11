@@ -1,3 +1,3 @@
 package main
 
-// Config loading and related helpers will be moved here next.
+// Legacy config helpers removed. New config logic uses YAML and encryption only.

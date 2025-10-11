@@ -80,24 +80,44 @@ Local-only helpers:
 
 ## Config
 
-`dotman.json` keys (snake_case):
+DotMan uses **YAML-only encrypted config files**:
 
-```json
-{
-  "data_dir": "data",
-  "port": 8787,
-  "host_users": ["root", "cjserver"],
-  "include_patterns": [".zshrc", ".nanorc", ".oh-my-zsh"],
-  "token": "",
-  "backup_interval": 21600000000000,
-  "max_backups": 5,
-  "max_file_size_bytes": 2097152,
-  "max_request_size_bytes": 10485760,
-  "disable_newline_normalize": false
-}
+- `server.yaml` (encrypted): Located next to the binary. Contains server settings (hostname, port, token, backup interval, max backups, max file/request size).
+- `client.yaml` (encrypted): Located in the user's home directory. Contains client settings (server host, token, backup dir, max file/request size).
+
+**Encryption:**
+- On Linux, configs are encrypted using your system GPG keyring (first secret key fingerprint). No manual key management required.
+- Windows encryption is not supported; configs are stored in plaintext if run on Windows.
+
+**Init command:**
+- Generate configs and a documented server.env file with:
+
+```bash
+./dotman init --target all
 ```
 
-Environment variables (see `docs/server.env.example` and `docs/client.env.example`) override config.
+**EOL normalization:**
+- All file content is normalized to LF (`\n`) on upload/download, regardless of OS. This is always enforced.
+
+**Example server.yaml:**
+```yaml
+hostname: "myhost"
+port: 8787
+token: "CHANGE_ME_TOKEN"
+backup_interval: "6h"
+max_backups: 5
+max_file_size: 2097152
+max_request_size: 10485760
+```
+
+**Example client.yaml:**
+```yaml
+server_host: "http://localhost:8787"
+token: "CHANGE_ME_TOKEN"
+backup_dir: "./backups"
+max_file_size: 2097152
+max_request_size: 10485760
+```
 
 ## API overview
 

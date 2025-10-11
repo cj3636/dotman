@@ -1,0 +1,13 @@
+# DotMan Server Config (YAML)
+# This file should be encrypted and stored next to the binary.
+# All EOL characters are normalized to LF (\n) regardless of OS.
+# Fields below are used to auto-generate .env with documentation comments.
+
+hostname: "myhost"
+port: 8787
+# Token for API authentication (store securely)
+token: "CHANGE_ME_TOKEN"
+backup_interval: "6h"   # Go duration string (e.g. "6h", "24h")
+max_backups: 5           # Minimum 1 backup always kept
+max_file_size: 2097152   # In bytes (2MB default)
+max_request_size: 10485760 # In bytes (10MB default)

@@ -1,5 +1,3 @@
-# `copilot-instructions.md`
-
 # DotMan AI Copilot Instructions
 
 This guide provides conventions and expectations for AI agents contributing to DotMan.

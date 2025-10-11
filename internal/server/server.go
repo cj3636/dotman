@@ -20,7 +20,8 @@ import (
 
 // API implements the HTTP server + background tasks.
 type API struct {
-	Cfg     config.Config
+	Cfg     config.ServerConfig
+	DataDir string
 	Store   *storage.Store
 	httpS   *http.Server
 	quitCh  chan struct{}
@@ -41,9 +42,12 @@ func (b *atomicBool) Store(x bool) {
 }
 func (b *atomicBool) Load() bool { return b.v.Load() == 1 }
 
-func New(cfg config.Config) *API {
-	st := storage.New(cfg.DataDir)
-	a := &API{Cfg: cfg, Store: st, quitCh: make(chan struct{}), started: time.Now()}
+func New(cfg config.ServerConfig) *API {
+	// Data directory now inferred from hostname; keep existing storage initializer minimal.
+	exe, _ := os.Executable()
+	base := filepath.Join(filepath.Dir(exe), "data")
+	st := storage.New(base)
+	a := &API{Cfg: cfg, Store: st, DataDir: base, quitCh: make(chan struct{}), started: time.Now()}
 	a.ready.Store(true) // test/httptest mode readiness
 	return a
 }
@@ -112,8 +116,8 @@ func (a *API) handlePurge(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "confirmation required ?confirm=YES_ERASE_ALL"})
 		return
 	}
-	baseHosts := filepath.Join(a.Cfg.DataDir, "hosts")
-	baseBackups := filepath.Join(a.Cfg.DataDir, "backups")
+	baseHosts := filepath.Join(a.DataDir, "hosts")
+	baseBackups := filepath.Join(a.DataDir, "backups")
 	_ = os.RemoveAll(baseHosts)
 	_ = os.RemoveAll(baseBackups)
 	writeJSON(w, 200, map[string]string{"status": "purged all"})
@@ -216,7 +220,7 @@ func (a *API) handleHostSub(w http.ResponseWriter, r *http.Request) {
 					var body struct {
 						Files []storage.FileData `json:"files"`
 					}
-					lim := a.Cfg.MaxRequestSizeBytes + 1024
+					lim := a.Cfg.MaxRequestSize + 1024
 					if lim <= 0 {
 						lim = 1024
 					}
@@ -389,11 +393,11 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"disk_usage_bytes": totalBytes,
 		"config": map[string]any{
 			"port":                    a.Cfg.Port,
-			"max_file_size_bytes":     a.Cfg.MaxFileSizeBytes,
-			"max_request_size_bytes":  a.Cfg.MaxRequestSizeBytes,
-			"backup_interval_seconds": int(a.Cfg.BackupInterval.Seconds()),
+			"max_file_size_bytes":     a.Cfg.MaxFileSize,
+			"max_request_size_bytes":  a.Cfg.MaxRequestSize,
+			"backup_interval_seconds": func() int { d, _ := a.Cfg.BackupIntervalDuration(); return int(d.Seconds()) }(),
 			"max_backups":             a.Cfg.MaxBackups,
-			"newline_normalize":       !a.Cfg.DisableNewlineNorm,
+			"newline_normalize":       true,
 		},
 		"memory_alloc_bytes": m.Alloc,
 	})
@@ -409,7 +413,8 @@ func (a *API) Start() error {
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		ticker := time.NewTicker(a.Cfg.BackupInterval)
+		d, _ := a.Cfg.BackupIntervalDuration()
+		ticker := time.NewTicker(d)
 		for {
 			select {
 			case <-ticker.C:
@@ -459,15 +464,14 @@ func (a *API) validateAndNormalizeFiles(body *struct {
 			return nil, fmt.Errorf("invalid path: %s", f.Path)
 		}
 		// If JSON transported raw bytes not base64, ensure length.
-		if a.Cfg.MaxFileSizeBytes > 0 && int64(len(f.Content)) > a.Cfg.MaxFileSizeBytes {
+		if a.Cfg.MaxFileSize > 0 && int64(len(f.Content)) > a.Cfg.MaxFileSize {
 			return nil, fmt.Errorf("file %s exceeds max file size", f.Path)
 		}
 		total += int64(len(f.Content))
-		if !a.Cfg.DisableNewlineNorm {
-			body.Files[i].Content = storage.NormalizeNewlines(f.Content)
-		}
+		// Always normalize to LF for text content
+		body.Files[i].Content = storage.NormalizeNewlines(f.Content)
 	}
-	if a.Cfg.MaxRequestSizeBytes > 0 && total > a.Cfg.MaxRequestSizeBytes {
+	if a.Cfg.MaxRequestSize > 0 && total > a.Cfg.MaxRequestSize {
 		return nil, fmt.Errorf("request size exceeds limit")
 	}
 	return map[string]any{"files": len(body.Files), "total_bytes": total}, nil

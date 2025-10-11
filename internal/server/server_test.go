@@ -19,12 +19,11 @@ type apiTestEnv struct {
 }
 
 func newAPI(t *testing.T, withToken bool) apiTestEnv {
-	cfg := config.Default()
-	cfg.DataDir = t.TempDir()
-	cfg.BackupInterval = 0 // disable ticker interplay
+	cfg := config.DefaultServer()
 	if withToken {
 		cfg.Token = "secret"
 	}
+	// For tests, API uses data dir next to binary; that's fine for httptest.
 	api := New(cfg)
 	ts := httptest.NewServer(api.routes())
 	t.Cleanup(ts.Close)
@@ -165,8 +164,8 @@ func TestUploadListDownloadCompareDeleteBackupRestorePurge(t *testing.T) {
 
 func TestRequestSizeLimitAndInvalidPath(t *testing.T) {
 	te := newAPI(t, false)
-	te.API.Cfg.MaxFileSizeBytes = 10
-	te.API.Cfg.MaxRequestSizeBytes = 15
+	te.API.Cfg.MaxFileSize = 10
+	te.API.Cfg.MaxRequestSize = 15
 	// file exceeding per-file size
 	big := bytes.Repeat([]byte("a"), 20)
 	code, out := doJSON(t, http.MethodPost, te.Srv.URL+"/api/hosts/h/users/root/files?upload=1", "", map[string]any{"files": []storage.FileData{{Path: "f1", Content: big}}})

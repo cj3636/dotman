@@ -155,7 +155,8 @@ func publishCmd(args []string) {
 	dry := fs.Bool("dry-run", false, "dry run")
 	fs.Parse(args)
 	b, t := resolveBaseToken(*base, *token)
-	cfg := loadConfig("dotman.json")
+	// TODO: use client.yaml in future for include patterns; for now, simple defaults.
+	include := []string{".zshrc", ".nanorc", ".oh-my-zsh"}
 	h := *host
 	if h == "" {
 		hn, err := os.Hostname()
@@ -169,7 +170,18 @@ func publishCmd(args []string) {
 	if *user != "" {
 		users = []string{*user}
 	} else {
-		users = cfg.HostUsers
+		// default to current user only when unspecified
+		u, _ := os.UserHomeDir()
+		if u != "" {
+			base := filepath.Base(u)
+			if base == "root" {
+				users = []string{"root"}
+			} else {
+				users = []string{base}
+			}
+		} else {
+			users = []string{"root"}
+		}
 	}
 	for _, u := range users {
 		var baseDir string
@@ -182,7 +194,7 @@ func publishCmd(args []string) {
 		}
 		console.PrintInfo(fmt.Sprintf("Publishing for user %s from %s", u, baseDir))
 		// Only scan/include patterns, much faster
-		localFiles := collectLocalPatterns(baseDir, cfg.IncludePatterns)
+		localFiles := collectLocalPatterns(baseDir, include)
 		if len(localFiles) == 0 {
 			console.PrintWarn("No files matched for user " + u)
 			continue
@@ -197,7 +209,7 @@ func publishCmd(args []string) {
 		}
 		// Only prepare upload for needed files
 		var upload []storage.FileData
-		for _, f := range gatherUploadPatterns(baseDir, cfg.IncludePatterns) {
+		for _, f := range gatherUploadPatterns(baseDir, include) {
 			if _, ok := need[f.Path]; ok {
 				upload = append(upload, f)
 			}
@@ -246,7 +258,7 @@ func installCmd(args []string) {
 	dry := fs.Bool("dry-run", false, "dry run (show plan only)")
 	fs.Parse(args)
 	b, t := resolveBaseToken(*base, *token)
-	cfg := loadConfig("dotman.json")
+	// deprecated legacy config removed
 	h := *host
 	if h == "" {
 		hn, err := os.Hostname()
@@ -260,7 +272,13 @@ func installCmd(args []string) {
 	if *user != "" {
 		users = []string{*user}
 	} else {
-		users = cfg.HostUsers
+		// default single user as above
+		uhome, _ := os.UserHomeDir()
+		baseu := filepath.Base(uhome)
+		if baseu == "" {
+			baseu = "root"
+		}
+		users = []string{baseu}
 	}
 	for _, u := range users {
 		var baseDir string
@@ -730,14 +748,7 @@ func extractTar(src, target string) error {
 }
 
 // loadConfig was omitted in earlier refactor; reintroduce.
-func loadConfig(path string) config.Config {
-	cfg, err := config.Load(path)
-	if err != nil {
-		console.PrintFail(fmt.Sprintf("config error: %v", err))
-		os.Exit(1)
-	}
-	return cfg
-}
+// legacy loadConfig removed; use config.LoadServer for encrypted YAML.
 
 func loginCmd(args []string) {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
@@ -810,6 +821,7 @@ func main() {
 		fmt.Println("  logout          Remove stored credentials")
 		fmt.Println("  auth-info       Show stored credentials")
 		fmt.Println("  help            Show this help message")
+		fmt.Println("  init            Generate encrypted configs (.yaml) and server.env")
 		fmt.Println("  status          Query server status")
 		fmt.Println("  (any command) -h or --help for details")
 	}
@@ -855,6 +867,8 @@ func main() {
 		authInfoCmd()
 	case "status":
 		statusCmd(args)
+	case "init":
+		initCmd(args)
 	default:
 		fmt.Printf("Unknown command: %s\n\n", cmd)
 		usage()
@@ -865,13 +879,53 @@ func main() {
 // serveCmd starts the DotMan server
 func serveCmd(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	configPath := fs.String("config", "dotman.json", "config file path")
+	configPath := fs.String("config", "", "server config path (encrypted YAML); defaults next to binary")
 	fs.Parse(args)
-	cfg := loadConfig(*configPath)
+	cfg, err := config.LoadServer(*configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "config error: %v\n", err)
+		os.Exit(1)
+	}
 	api := server.New(cfg)
 	if err := api.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 		os.Exit(1)
+	}
+}
+func initCmd(args []string) {
+	fs := flag.NewFlagSet("init", flag.ExitOnError)
+	target := fs.String("target", "all", "server|client|all")
+	fs.Parse(args)
+	switch *target {
+	case "server":
+		sp, env, err := config.InitServer()
+		if err != nil {
+			fmt.Println("init server error:", err)
+			return
+		}
+		fmt.Println("server.yaml (encrypted):", sp)
+		fmt.Println("server.env:", env)
+	case "client":
+		cp, err := config.InitClient()
+		if err != nil {
+			fmt.Println("init client error:", err)
+			return
+		}
+		fmt.Println("client.yaml (encrypted):", cp)
+	case "all":
+		sp, env, err := config.InitServer()
+		if err != nil {
+			fmt.Println("init server error:", err)
+		}
+		cp, err := config.InitClient()
+		if err != nil {
+			fmt.Println("init client error:", err)
+		}
+		fmt.Println("server.yaml (encrypted):", sp)
+		fmt.Println("server.env:", env)
+		fmt.Println("client.yaml (encrypted):", cp)
+	default:
+		fmt.Println("invalid target; use server|client|all")
 	}
 }
 

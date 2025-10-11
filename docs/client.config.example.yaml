@@ -1,0 +1,10 @@
+# DotMan Client Config (YAML)
+# This file should be encrypted and stored in the user's home directory.
+# All EOL characters are normalized to LF (\n) regardless of OS.
+# Client config is for the entire host, not per-user.
+
+server_host: "http://localhost:8787"
+token: "CHANGE_ME_TOKEN"
+backup_dir: "./backups" # Optional: where to store local backups
+max_file_size: 2097152
+max_request_size: 10485760
