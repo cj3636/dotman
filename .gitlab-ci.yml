@@ -22,7 +22,7 @@ cache:
 
 lint:
   stage: lint
-  image: golang:${GO_VERSION}
+  image: registry.tyss.io/cj3636/ci-images/go1.24:latest
   script:
     - *before_go
     - go vet ./...
@@ -51,7 +51,7 @@ unit_test:
 # Simple fuzz stage (time-boxed) for extractTar fuzz test.
 fuzz_extract_tar:
   stage: fuzz
-  image: golang:${GO_VERSION}
+  image: registry.tyss.io/cj3636/ci-images/go1.24:latest
   script:
     - *before_go
     - echo "Running limited fuzzing (30s)";
@@ -64,7 +64,7 @@ fuzz_extract_tar:
 
 build_binary:
   stage: build
-  image: golang:${GO_VERSION}
+  image: registry.tyss.io/cj3636/ci-images/go1.24:latest
   script:
     - *before_go
     - mkdir -p dist
