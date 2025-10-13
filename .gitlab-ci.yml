@@ -1,9 +1,210 @@
+
+# DotMan CI/CD Pipeline (Go 1.24)
+# See README.md for app-specific details
+
+image: registry.tyss.io/cj3636/ci-images/go1.24:latest
+
 stages:
+  - validate
   - lint
   - test
   - fuzz
   - build
   - release
+
+variables:
+  GO_VERSION: "1.24"
+  CGO_ENABLED: "0"
+  GOOS: "linux"
+  GOARCH: "amd64"
+  GOFLAGS: "-buildvcs=false"
+  COVER_PROFILE: coverage.out
+  GOPROXY: "https://proxy.golang.org,direct"
+  GIT_STRATEGY: clone
+  GIT_DEPTH: "0"
+
+# Cache Go modules and build cache
+cache:
+  key: "${CI_JOB_NAME}"
+  paths:
+    - .cache/go-build/
+    - go.sum
+    - go.mod
+    - $GOCACHE
+    - $GOMODCACHE
+  policy: pull-push
+
+# Setup Go environment before jobs
+before_script:
+  - export GOPATH="$CI_PROJECT_DIR/.cache/go"
+  - export GOCACHE="$CI_PROJECT_DIR/.cache/go-build"
+  - export PATH="$GOPATH/bin:$PATH"
+  - mkdir -p "$GOPATH" "$GOCACHE"
+  - go version
+  - go mod download
+
+# ===================== VALIDATION STAGE =====================
+format-check:
+  stage: validate
+  script:
+    - echo "Checking Go code formatting..."
+    - gofmt -l . | tee format-issues.txt
+    - |
+      if [ -s format-issues.txt ]; then
+        echo "❌ Code formatting issues found:"
+        cat format-issues.txt
+        echo "Run 'go fmt ./...' to fix formatting issues"
+        exit 1
+      fi
+    - echo "✅ Code formatting is correct"
+  artifacts:
+    when: on_failure
+    paths:
+      - format-issues.txt
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+vet-check:
+  stage: validate
+  script:
+    - echo "Running go vet static analysis..."
+    - go vet ./...
+    - echo "✅ Static analysis passed"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+lint-check:
+  stage: validate
+  script:
+    - echo "Installing staticcheck..."
+    - go install honnef.co/go/tools/cmd/staticcheck@latest
+    - echo "Running staticcheck linter..."
+    - staticcheck ./...
+    - echo "✅ Linting passed"
+  allow_failure: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+mod-verify:
+  stage: validate
+  script:
+    - echo "Verifying Go modules..."
+    - go mod verify
+    - go mod tidy
+    - |
+      if ! git diff --quiet go.mod go.sum; then
+        echo "❌ go.mod or go.sum is not up to date"
+        echo "Run 'go mod tidy' and commit the changes"
+        git diff go.mod go.sum
+        exit 1
+      fi
+    - echo "✅ Go modules are valid and up to date"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ===================== LINT STAGE =====================
+lint:
+  stage: lint
+  script:
+    - go vet ./...
+    - go build ./...
+  allow_failure: false
+
+# ===================== TEST STAGE =====================
+unit_test:
+  stage: test
+  coverage: '/total:\s*\(statements\)\s*[0-9]+\.[0-9]+%/'
+  script:
+    - |
+      if [ "$(go env GOOS)" = "linux" ]; then
+        export GNUPGHOME="$(mktemp -d)"
+        cat > keygen <<'EOF'
+      %no-protection
+      Key-Type: default
+      Key-Length: 2048
+      Subkey-Type: default
+      Name-Real: DotManTest
+      Name-Email: dotman-test-ci@localhost
+      Expire-Date: 1d
+      %commit
+      EOF
+        gpg --batch --gen-key keygen
+        rm -f keygen
+      fi
+    - go test ./... -coverprofile="${COVER_PROFILE}" -covermode=atomic
+    - go tool cover -func="${COVER_PROFILE}" | tee coverage.txt
+    - go tool cover -html="${COVER_PROFILE}" -o coverage.html
+    - awk '/total:/ {print "TOTAL_COVERAGE=" $3}' coverage.txt >> coverage.env
+  artifacts:
+    when: on_success
+    paths:
+      - ${COVER_PROFILE}
+      - coverage.txt
+      - coverage.env
+      - coverage.html
+
+# Coverage threshold enforcement (example: fail if below 20%)
+coverage_gate:
+  stage: test
+  image: alpine:latest
+  needs: [unit_test]
+  script:
+    - |
+      set -eu
+      grep 'total:' coverage.txt >/dev/null || { echo "No coverage total found"; exit 1; }
+      PCT="$(awk '/total:/ {print $3}' coverage.txt | sed 's/%//')"
+      echo "Total coverage: ${PCT}%"
+      THRESH=20
+      if [ "${PCT%.*}" -lt "${THRESH}" ]; then
+        echo "Coverage below ${THRESH}%"
+        exit 1
+      fi
+  dependencies:
+    - unit_test
+  allow_failure: false
+
+# ===================== FUZZ STAGE =====================
+fuzz_extract_tar:
+  stage: fuzz
+  script:
+    - echo "Running limited fuzzing (30s)"
+    - go test ./cmd/dotman -run=^$ -fuzz=FuzzExtractTar -fuzztime=30s || true
+  allow_failure: true
+  artifacts:
+    when: on_success
+    paths:
+      - testdata/fuzz
+
+# ===================== BUILD STAGE =====================
+build_binary:
+  stage: build
+  script:
+    - mkdir -p dist
+    - go build -trimpath -ldflags "-s -w" -o dist/dotman ./cmd/dotman
+    - test -f dist/dotman || { echo "build failed"; exit 1; }
+  artifacts:
+    paths:
+      - dist/dotman
+
+# ===================== RELEASE STAGE =====================
+release_placeholder:
+  stage: release
+  image: alpine:latest
+  script:
+    - echo "Implement packaging/signing here"
+  when: manual
+  needs:
+    - build_binary
+  artifacts:
+    paths:
+      - dist/dotman
+
+# ...existing code...
 
 variables:
   CGO_ENABLED: "0"
