@@ -19,6 +19,8 @@ variables:
   GOFLAGS: "-buildvcs=false"
   COVER_PROFILE: coverage.out
   GOPROXY: "https://proxy.golang.org,direct"
+  COVERAGE_THRESHOLD: "20"      # Minimum coverage percent required
+  COVERAGE_ALLOW_FAILURE: "false" # Set to "true" to allow coverage job to fail
 
 # Cache Go modules and build cache
 cache:
@@ -27,21 +29,9 @@ cache:
     - .cache/go-build/
     - go.sum
     - go.mod
-    - $GOCACHE
-    - $GOMODCACHE
-  policy: pull-push
-
-# Setup Go environment before jobs
-before_script:
-  - export GOPATH="$CI_PROJECT_DIR/.cache/go"
-  - export GOCACHE="$CI_PROJECT_DIR/.cache/go-build"
-  - export PATH="$GOPATH/bin:$PATH"
-  - mkdir -p "$GOPATH" "$GOCACHE"
-  - go version
-  - go mod download
 
 # ===================== VALIDATION STAGE =====================
-format-check:
+format:
   stage: validate
   script:
     - echo "Checking Go code formatting..."
@@ -63,7 +53,7 @@ format-check:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
-vet-check:
+vet:
   stage: validate
   script:
     - echo "Running go vet static analysis..."
@@ -73,20 +63,7 @@ vet-check:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
-lint-check:
-  stage: validate
-  script:
-    - echo "Installing staticcheck..."
-    - go install honnef.co/go/tools/cmd/staticcheck@latest
-    - echo "Running staticcheck linter..."
-    - staticcheck ./...
-    - echo "✅ Linting passed"
-  allow_failure: true
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-
-mod-verify:
+mod:
   stage: validate
   script:
     - echo "Verifying Go modules..."
@@ -108,12 +85,18 @@ mod-verify:
 lint:
   stage: lint
   script:
-    - go vet ./...
-    - go build ./...
-  allow_failure: false
+    - echo "Installing staticcheck..."
+    - go install honnef.co/go/tools/cmd/staticcheck@latest
+    - echo "Running staticcheck linter..."
+    - staticcheck ./...
+    - echo "✅ Linting passed"
+  allow_failure: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 # ===================== TEST STAGE =====================
-unit_test:
+unit:
   stage: test
   coverage: '/total:\s*\(statements\)\s*[0-9]+\.[0-9]+%/'
   script:
@@ -146,10 +129,10 @@ unit_test:
       - coverage.html
 
 # Coverage threshold enforcement (example: fail if below 20%)
-coverage_gate:
+coverage:
   stage: test
   image: alpine:latest
-  needs: [unit_test]
+  needs: [unit]
   script:
     - |
       set -eu
@@ -162,11 +145,11 @@ coverage_gate:
         exit 1
       fi
   dependencies:
-    - unit_test
+    - unit
   allow_failure: false
 
 # ===================== FUZZ STAGE =====================
-fuzz_extract_tar:
+tar:
   stage: fuzz
   script:
     - echo "Running limited fuzzing (30s)"
