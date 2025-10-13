@@ -19,8 +19,6 @@ variables:
   GOFLAGS: "-buildvcs=false"
   COVER_PROFILE: coverage.out
   GOPROXY: "https://proxy.golang.org,direct"
-  GIT_STRATEGY: clone
-  GIT_DEPTH: "0"
 
 # Cache Go modules and build cache
 cache:
