@@ -1,65 +1,58 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"time"
+
+	"DotMan/internal/config"
 )
 
-type clientAuth struct {
-	BaseURL string    `json:"base_url"`
-	Token   string    `json:"token"`
-	SavedAt time.Time `json:"saved_at"`
-}
-
-func authPath() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	dir = filepath.Join(dir, "dotman")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "auth.json"), nil
-}
-
-func saveAuth(a clientAuth) error {
-	p, err := authPath()
+// saveAuth writes to encrypted client.yaml (server_host, token)
+func saveAuth(base, token string) error {
+	cp, err := config.ClientConfigPath()
 	if err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(a, "", "  ")
-	if err != nil {
+	// load existing (plaintext fallback supported)
+	cfg := config.DefaultClient()
+	_ = config.ReadEncryptedYAML(cp, &cfg)
+	if base != "" {
+		cfg.ServerHost = base
+	}
+	if token != "" {
+		cfg.Token = token
+	}
+	if err := config.WriteEncryptedYAML(cp, cfg); err != nil {
 		return err
 	}
-	return os.WriteFile(p, b, 0o600)
+	_ = time.Now() // reserved for future SavedAt in config if desired
+	return nil
 }
 
-func loadAuth() (clientAuth, error) {
-	p, err := authPath()
+// loadAuth reads client.yaml (encrypted at rest)
+func loadAuth() (string, string, error) {
+	cp, err := config.ClientConfigPath()
 	if err != nil {
-		return clientAuth{}, err
+		return "", "", err
 	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return clientAuth{}, err
+	var cfg config.ClientConfig
+	if err := config.ReadEncryptedYAML(cp, &cfg); err != nil {
+		return "", "", err
 	}
-	var a clientAuth
-	if err := json.Unmarshal(b, &a); err != nil {
-		return clientAuth{}, err
+	if cfg.ServerHost == "" || cfg.Token == "" {
+		return "", "", errors.New("invalid client.yaml (missing server_host or token)")
 	}
-	return a, nil
+	return cfg.ServerHost, cfg.Token, nil
 }
 
+// deleteAuth removes client.yaml to clear stored credentials
 func deleteAuth() error {
-	p, err := authPath()
+	cp, err := config.ClientConfigPath()
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(p); err != nil {
+	if err := os.Remove(cp); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}

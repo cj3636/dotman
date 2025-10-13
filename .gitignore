@@ -3,7 +3,8 @@
 config.json
 
 # Data Folder
-data/
+data
+.data
 
 # Go build artifacts
 bin/
@@ -11,23 +12,24 @@ bin/
 *.dll
 *.test
 *.out
+*.log
 
 # Coverage files
 coverage.out
 coverage.html
 
 # Local backup/output directories created by CLI
-.dotman/
-dotman-local-backups/
-dotman-local-pre/
+.dotman
+backups
+dotman-local-backups
+dotman-local-pre
 
 # Config Files
+*.env
 config.yaml
-config.yml
 server.yaml
-server.yml
 client.yaml
-client.yml
+
 
 # Archives
 *.tar

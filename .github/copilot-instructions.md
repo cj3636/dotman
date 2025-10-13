@@ -3,6 +3,42 @@
 This guide provides conventions and expectations for AI agents contributing to DotMan.
 Keep instructions succinct—refer to `README.md` for full feature details.
 
+## Editing Guard-Rails (Must Follow)
+
+When making changes:
+
+1) **Scope & Size**
+   - Never modify more than **200 lines** in a single file per edit.
+   - If a file exceeds **1,000 lines**, restrict the edit to a **specific function/region**.
+   - If the total change would exceed 200 lines, **split it into sequential patches** (part 1/2/3), and stop after each part for me to apply/commit.
+   - Use `#editFiles` only with the minimal file set for each step.
+   - If the working set would exceed 10 files, **stop and ask me to stage the next batch**.
+
+2) **Unified Diff Format**
+   - Always return changes as a **unified diff** with correct `@@` line ranges.
+   - Include only the files you actually changed.
+   - Do **not** reformat untouched regions.
+
+3) **Patch Sentinels**
+   - Wrap the diff in explicit sentinels:
+
+     ```diff
+     <<<BEGIN_PATCH
+     [unified diff here]
+     <<<END_PATCH
+     ```
+
+   - If you can’t confidently produce a small, correct diff, **ask to narrow scope** instead.
+
+4) **Atomicity & Safety**
+   - Prefer **function-level** edits over file-wide rewrites.
+   - For multi-step refactors, **generate a plan first**, then apply **small, verifiable** steps.
+   - **Never delete file contents** unless explicitly asked; favor surgical edits.
+
+5) **Tests & Build**
+   - After each patch, add/update **minimal tests** for the changed surface.
+   - Run `go build ./...` and `go test ./...` and summarize results **briefly**.
+
 ## App Overview
 
 1. **API Server**: RESTful API for managing dotfiles, authentication, backups.
